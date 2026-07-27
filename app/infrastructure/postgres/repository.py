@@ -14,7 +14,7 @@ class BaseRepository(Generic[M]):
         self._own_session = session is None
 
     def _execute(self):
-        """子类可覆盖此方法获取 session，自动管理事务"""
+        """Return a transaction-managed session; subclasses may override this method."""
         return self._s
 
     def __enter__(self):

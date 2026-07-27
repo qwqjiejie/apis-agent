@@ -8,7 +8,7 @@ PROBE_TIMEOUT = 10.0
 
 
 class HealthProbe:
-    """后台定期对所有注册模型发送 ping，自动更新熔断器状态。"""
+    """Periodically ping all registered models and update circuit-breaker state."""
 
     def __init__(self, gateway, interval_seconds: float = 30.0):
         self._gateway = gateway

@@ -1,4 +1,4 @@
-"""LangGraph PostgreSQL checkpointer 与 Store 生命周期。"""
+"""LangGraph PostgreSQL checkpointer and Store lifecycle."""
 
 import logging
 
@@ -13,7 +13,7 @@ logger = logging.getLogger("apis")
 
 
 class PgStoreManager:
-    """PostgreSQL Store 管理器 — 为 LangGraph 提供 checkpointer 和 store。"""
+    """PostgreSQL Store manager providing a checkpointer and store for LangGraph."""
 
     def __init__(self):
         self._pool: AsyncConnectionPool | None = None

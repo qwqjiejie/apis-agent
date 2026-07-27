@@ -1,1 +1,1 @@
-"""Milvus 向量存储适配器。"""
+"""Milvus vector store adapter."""

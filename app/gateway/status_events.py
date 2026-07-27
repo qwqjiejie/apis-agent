@@ -1,4 +1,4 @@
-"""模型网关状态事件在调用链与 HTTP SSE 之间的轻量传递通道。"""
+"""Lightweight channel for model gateway status events between call paths and HTTP SSE."""
 
 from __future__ import annotations
 

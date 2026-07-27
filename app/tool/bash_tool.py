@@ -16,7 +16,7 @@ MAX_OUTPUT = 10000
 WORK_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 # =============================================================================
-# 命令分类 — 读命令直接放行，写/删命令需用户确认
+# Command categories: allow reads directly; require confirmation for writes and deletions.
 # =============================================================================
 
 SAFE_PATTERNS = [
@@ -65,10 +65,10 @@ DANGEROUS_PATTERNS = [
 
 
 def classify_command(command: str) -> tuple[bool, str]:
-    """判断命令是否安全。返回 (is_safe, reason)。
+    """Determine whether a command is safe and return (is_safe, reason).
 
-    先检查安全模式，再检查危险模式。
-    都不匹配时默认为安全（LLM 通常只执行简单的读命令）。
+    Check safe patterns first, then dangerous patterns. Default to safe when neither
+    matches because the LLM usually executes only simple read commands.
     """
     cmd_clean = command.strip()
 
@@ -84,7 +84,7 @@ def classify_command(command: str) -> tuple[bool, str]:
 
 
 # =============================================================================
-# 确认机制 — 全局 store，agent 循环通过 side_queue 监听
+# Confirmation mechanism: global store monitored by the Agent loop through side_queue
 # =============================================================================
 
 _pending: dict[str, dict] = {}          # confirm_id -> {event, approved, command}
@@ -97,7 +97,7 @@ def set_shell_side_queue(queue: asyncio.Queue | None):
 
 
 async def _request_confirmation(command: str) -> bool:
-    """请求用户确认危险命令。超时 120 秒默认拒绝。"""
+    """Ask the user to confirm a dangerous command; reject by default after 120 seconds."""
     context = get_application_container().context_manager.get()
     confirm_id = uuid.uuid4().hex[:8]
     event = asyncio.Event()
@@ -121,7 +121,7 @@ async def _request_confirmation(command: str) -> bool:
 
 
 def resolve_confirmation(confirm_id: str, approved: bool, user_id: str = ""):
-    """API 端点调用此函数来确认/拒绝命令。"""
+    """Allow API endpoints to approve or reject a command."""
     entry = _pending.get(confirm_id)
     if entry and (not entry.get("user_id") or entry.get("user_id") == user_id):
         entry["approved"] = approved
@@ -131,24 +131,25 @@ def resolve_confirmation(confirm_id: str, approved: bool, user_id: str = ""):
 
 
 def get_pending_confirmations() -> list[dict]:
-    """获取所有待确认的命令列表。"""
+    """Return all commands awaiting confirmation."""
     return [{"confirmId": cid, "command": entry["command"]} for cid, entry in _pending.items()]
 
 
 # =============================================================================
-# 工具函数
+# Tool function
 # =============================================================================
 
 
 @register_tool
 @tool
 async def bash_tool(command: str) -> str:
-    """执行 Shell 命令，返回 stdout + stderr。
+    """Execute a shell command and return stdout plus stderr.
 
-    适用场景：运行脚本、安装依赖、执行系统命令、查看进程状态等。
-    超时 30 秒，输出上限 10000 字符。
-    工作目录为项目根目录。
-    危险命令（删除/修改文件、安装软件、kill 进程等）需要用户确认。
+    Use cases include running scripts, installing dependencies, executing system
+    commands, and inspecting process state. The timeout is 30 seconds and output is
+    limited to 10,000 characters. The working directory is the project root.
+    Dangerous commands, including file deletion/modification, software installation,
+    and process termination, require user confirmation.
     """
     logger.info(f"[bash] {command[:200]}")
 

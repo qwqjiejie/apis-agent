@@ -14,7 +14,7 @@ logging.basicConfig(
 
 
 def _check_infrastructure():
-    """启动时强制检查基础设施，任一不可用则退出进程。"""
+    """Require all startup infrastructure checks to pass or terminate the process."""
     from app.infrastructure.milvus.vector_store import vector_store
     from app.infrastructure.postgres.database import check_db
     from app.infrastructure.redis.client import check_redis
@@ -43,7 +43,7 @@ def _check_infrastructure():
 def main():
     _check_infrastructure()
 
-    # 预热 Langfuse 连接（若未配置则静默跳过）
+    # Warm up the Langfuse connection, or skip silently when unconfigured.
     from app.common.langfuse_client import get_langfuse
     lf = get_langfuse()
     if lf is not None:

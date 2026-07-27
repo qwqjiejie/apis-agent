@@ -1,9 +1,9 @@
-"""认证路由 — 注册 / 登录 / 匿名 session 迁移。
+"""Authentication routes for registration, login, and anonymous session migration.
 
-设计：
-- 注册：username + password → 创建用户，返回 JWT
-- 登录：username + password → 校验，返回 JWT + 同步匿名 session
-- 同步：登录后前端调用 /sync 将匿名 session 迁移到账号
+Design:
+- Register: username + password -> create a user and return a JWT.
+- Log in: username + password -> validate and return a JWT, then sync anonymous sessions.
+- Sync: after login, the frontend calls /sync to migrate anonymous sessions to the account.
 """
 
 import logging
@@ -43,7 +43,7 @@ class SyncRequest(BaseModel):
 
 @router.post("/register")
 async def register(req: RegisterRequest):
-    """注册新用户。"""
+    """Register a new user."""
     try:
         identity = await run_in_threadpool(
             identity_service.register,
@@ -66,7 +66,7 @@ async def register(req: RegisterRequest):
 
 @router.post("/login")
 async def login(req: LoginRequest):
-    """登录。返回 JWT。"""
+    """Log in and return a JWT."""
     try:
         identity = await run_in_threadpool(
             identity_service.login,
@@ -90,11 +90,11 @@ async def login(req: LoginRequest):
 
 @router.post("/sync")
 async def sync_anonymous_sessions(req: SyncRequest, request: Request):
-    """将匿名用户的 session 迁移到登录账号。
+    """Migrate an anonymous user's sessions to the authenticated account.
 
-    前端登录后调用此接口：
-    - 传入匿名 ID
-    - 后端将该匿名 ID 下的所有 session 迁移到当前登录用户
+    The frontend calls this endpoint after login:
+    - Pass the anonymous ID.
+    - The backend migrates all sessions under that ID to the current user.
     """
     user_id = get_current_user_id(request)
     if user_id.startswith("anon_"):
@@ -120,7 +120,7 @@ async def sync_anonymous_sessions(req: SyncRequest, request: Request):
 
 @router.get("/me")
 async def get_current_user(request: Request):
-    """获取当前用户信息。"""
+    """Return information about the current user."""
     user_id = get_current_user_id(request)
     is_anonymous = user_id.startswith("anon_")
     return ok({

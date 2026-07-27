@@ -10,23 +10,24 @@ logger = logging.getLogger("apis")
 
 
 class ModelGateway:
-    """模型智能网关。
+    """Intelligent model gateway.
 
-    职责：注册表管理、健康跟踪、熔断路由、热切换、后台探活。
-    实例由应用运行时容器持有，不在模块导入时创建。
+    Responsibilities: registry management, health tracking, circuit-breaker routing,
+    hot switching, and background health probes. The application runtime container
+    owns the instance; it is not created during module import.
     """
 
     def __init__(self):
         self._models: dict[str, Any] = {}           # name → LLM instance
         self._health: dict[str, HealthRecord] = {}   # name → HealthRecord
         self._breakers: dict[str, CircuitBreaker] = {}  # name → CircuitBreaker
-        self._active: str | None = None              # 当前活跃模型名
-        self._fallback: list[str] = []               # 降级链
+        self._active: str | None = None              # Name of the currently active model
+        self._fallback: list[str] = []               # Fallback chain
         self._lock = asyncio.Lock()
         self._health_locks: dict[str, asyncio.Lock] = {}
         self._probe_task: asyncio.Task | None = None
 
-    # ---- 注册 ----
+    # Registration
 
     async def register(self, name: str, instance: Any, is_primary: bool = True):
         async with self._lock:
@@ -43,16 +44,16 @@ class ModelGateway:
         self._fallback = names
         logger.info(f"[Gateway] 降级链: {names}")
 
-    # ---- 路由 ----
+    # Routing
 
     def get_model(self) -> tuple[str, Any] | None:
         result = self.get_model_chain(None)
         return result[0] if result else None
 
     def get_model_chain(self, role=None) -> list[tuple[str, Any]]:
-        """获取健康排序的模型链 (name, instance)。
+        """Return the health-ordered model chain as (name, instance) pairs.
 
-        顺序：活跃模型（非熔断）→ 降级链 → 活跃模型（兜底）
+        Order: active model (closed circuit) -> fallback chain -> active model (last resort).
         """
         result: list[tuple[str, Any]] = []
         seen: set[str] = set()
@@ -77,7 +78,7 @@ class ModelGateway:
     def get_active_name(self) -> str | None:
         return self._active
 
-    # ---- 熔断器代理 ----
+    # Circuit-breaker proxy
 
     async def before_request(self, name: str) -> bool:
         cb = self._breakers.get(name)
@@ -121,7 +122,7 @@ class ModelGateway:
             self._health_locks[name] = asyncio.Lock()
         return self._health_locks[name]
 
-    # ---- 热切换 ----
+    # Hot switching
 
     async def set_active(self, name: str):
         async with self._lock:
@@ -137,7 +138,7 @@ class ModelGateway:
         cb = self._breakers.get(name)
         return cb.state.value if cb else "unknown"
 
-    # ---- 状态查询 ----
+    # Status queries
 
     def get_all_status(self) -> dict[str, Any]:
         result = {}
@@ -159,7 +160,7 @@ class ModelGateway:
             }
         return result
 
-    # ---- 后台探活 ----
+    # Background health probes
 
     async def start_probe(self, interval_seconds: float = 30.0):
         if self._probe_task is not None:

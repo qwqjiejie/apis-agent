@@ -1,18 +1,18 @@
 """
-RAG 离线评估 — 评估检索与生成质量。
+Offline RAG evaluation for retrieval and generation quality.
 
-用法:
+Usage:
     python -m app.evaluation.offline_eval_rag [--dataset path/to/rag_datasets.json]
 
-依赖:
+Dependency:
     pip install deepeval
 
-指标:
-    Faithfulness — 回答是否忠实于检索上下文
-    AnswerRelevancy — 回答是否与问题相关
-    ContextualRelevancy — 检索上下文是否与问题相关
-    ContextualRecall — 检索是否覆盖了预期上下文
-    ContextualPrecision — 检索结果中相关文档的排名
+Metrics:
+    Faithfulness - whether the answer is faithful to the retrieved context
+    AnswerRelevancy - whether the answer is relevant to the question
+    ContextualRelevancy - whether the retrieved context is relevant to the question
+    ContextualRecall - whether retrieval covers the expected context
+    ContextualPrecision - ranking quality of relevant retrieved documents
 """
 import argparse
 import asyncio
@@ -29,7 +29,7 @@ DATASET_DEFAULT = Path(__file__).resolve().parent / "datasets" / "rag_datasets.j
 
 
 def _build_eval_model():
-    """用项目 LLM 构建 deepEval 评估模型。"""
+    """Build a deepEval evaluation model with the project's LLM."""
     from deepeval.models import DeepEvalBaseLLM
 
     class ApisEvalModel(DeepEvalBaseLLM):
@@ -78,14 +78,14 @@ def build_metrics():
 
 
 async def run_case(golden: dict, metrics: list) -> dict:
-    """执行单条 RAG 评估用例。"""
+    """Run one RAG evaluation case."""
     from deepeval.test_case import LLMTestCase
     from app.modules.documents.rag import build_context
 
     query = golden["input"]
     expected = golden.get("expected_output", "")
 
-    # 获取实际 RAG 输出
+    # Obtain the actual RAG output.
     try:
         actual = await build_context(query, file_id="eval", full_text="")
     except Exception:
@@ -93,7 +93,7 @@ async def run_case(golden: dict, metrics: list) -> dict:
 
     retrieval_context = golden.get("retrieval_context", [])
     if not retrieval_context:
-        # 无预定义检索上下文时，用实际检索结果
+    # Use actual retrieval results when no expected retrieval context is defined.
         retrieval_context = [actual] if actual else ["(空)"]
 
     test_case = LLMTestCase(

@@ -1,10 +1,11 @@
-"""Triage DeepAgent 的 system prompt。
+"""System prompt for the Triage DeepAgent.
 
-职责：判断任务复杂度 → 简单任务直接处理或委托 Specialist / 复杂任务创建后台任务。
-Specialist 列表和工具列表从注册中心动态生成。
+Responsibility: assess task complexity -> handle simple tasks directly or delegate
+to a Specialist / create a background task for complex work. Specialist and tool
+lists are generated dynamically from the registry.
 """
 
-# 能力前缀 → Specialist 映射，前端在用户输入前拼接
+# Capability-prefix-to-Specialist mapping prepended by the frontend to user input
 CAPABILITY_PREFIX_MAP: dict[str, str] = {
     "生成ppt:": "ppt_specialist",
     "深度研究:": "research_specialist",
@@ -16,7 +17,7 @@ CAPABILITY_PREFIX_MAP: dict[str, str] = {
 
 
 def parse_capability_prefix(message: str) -> tuple[str | None, str]:
-    """解析能力前缀，返回 (specialist_name, 清洗后的消息)。"""
+    """Parse a capability prefix and return (specialist_name, cleaned_message)."""
     for prefix, specialist in CAPABILITY_PREFIX_MAP.items():
         if message.startswith(prefix):
             return specialist, message[len(prefix):].strip()
@@ -53,7 +54,7 @@ def _build_tool_section() -> str:
 
     for name, tool in TOOL_REGISTRY.items():
         if name in DEFERRED_TOOL_NAMES or name == "tool_search":
-            continue  # 延迟工具和 tool_search 本身不在常驻列表中展示
+            continue  # Deferred tools and tool_search itself are omitted from the resident list.
         module = getattr(tool, "__module__", "")
         desc = (getattr(tool, "description", "") or "").split("\n")[0]
         cat = _CATEGORIES.get(module)
@@ -86,7 +87,7 @@ def build_triage_prompt(subagents: list[dict] | None = None,
     specialist_table = _build_specialist_table(subagents)
     tool_section = _build_tool_section()
 
-    # 如果前端指定了能力，注入对应 Specialist 的详细工作流程
+    # Inject the matching Specialist workflow when the frontend selects a capability.
     specialist_instructions = ""
     if hinted_specialist:
         for sa in subagents:

@@ -1,5 +1,7 @@
 # APIs-Agent
 
+[中文](README.md) | [English](README_EN.md)
+
 基于 **FastAPI + deepagents + LangGraph** 构建的多智能体协作平台。系统采用
 Triage、Executor、Specialist 三层协作模型：Triage 处理同步对话与任务分流，
 Executor 驱动长周期后台任务，Specialist 通过声明式 `AGENT.md` 提供领域能力。

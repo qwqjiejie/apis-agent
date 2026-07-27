@@ -1,4 +1,4 @@
-"""对话反馈写入用例。"""
+"""Conversation feedback write use case."""
 
 from datetime import datetime, timezone
 

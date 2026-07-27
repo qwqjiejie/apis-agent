@@ -22,10 +22,10 @@ def count_tokens(text: str, model: str | None = None) -> int:
 
 
 def estimate_messages_tokens(messages: list, model: str | None = None) -> int:
-    """估算 OpenAI 格式消息列表的 token 数。messages 为 [(role, content), ...] 或 [Message, ...] 格式。"""
+    """Estimate tokens in OpenAI-style [(role, content), ...] or [Message, ...] messages."""
     total = 0
     for msg in messages:
-        total += 4  # 每条消息固定开销
+        total += 4  # Fixed overhead per message
         if isinstance(msg, (tuple, list)) and len(msg) == 2:
             role, content = msg
             total += len(_get_encoding(model).encode(str(role)))

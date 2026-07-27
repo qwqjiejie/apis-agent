@@ -1,4 +1,4 @@
-"""API 层共享的身份和资源归属检查。"""
+"""Shared API-layer identity and resource ownership checks."""
 
 from dataclasses import dataclass
 

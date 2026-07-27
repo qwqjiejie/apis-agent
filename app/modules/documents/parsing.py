@@ -33,7 +33,7 @@ def is_supported(filename: str) -> bool:
 
 
 def validate_mime_type(filename: str, content_type: str | None) -> tuple[bool, str]:
-    """验证文件的 MIME 类型是否与扩展名匹配。返回 (is_valid, expected_types_str)。"""
+    """Validate MIME type against the extension and return (is_valid, expected_types_str)."""
     ext = get_file_type(filename)
     allowed = ALLOWED_MIME_TYPES.get(ext, [])
     if not allowed:

@@ -1,13 +1,13 @@
-"""OnlineEval — 在线评估结果采集与 A/B 对比。
+"""OnlineEval collection and A/B comparison.
 
-采集真实用户交互数据（评分、反馈），按 agent 配置分组统计，
-支持不同 prompt/模型/工具的 A/B 对比评估。
+Collects real user interaction data (ratings and feedback), groups statistics by
+Agent configuration, and supports A/B comparisons across prompts, models, and tools.
 
-评估指标：
-- 用户满意度（点赞率）
-- 首响应时间
-- 工具调用次数
-- 回答完成率
+Evaluation metrics:
+- User satisfaction (positive rating rate)
+- Time to first response
+- Tool call count
+- Answer completion rate
 """
 
 from __future__ import annotations
@@ -22,25 +22,25 @@ logger = logging.getLogger("apis")
 
 @dataclass
 class EvalRecord:
-    """单次交互的评估记录。"""
+    """Evaluation record for one interaction."""
     session_id: str
-    agent_version: str = "default"      # Agent 配置版本标识（A/B 分组）
-    rating: int = 0                      # 用户评分：1=点赞, -1=点踩, 0=未评
+    agent_version: str = "default"      # Agent configuration version identifier (A/B group)
+    rating: int = 0                      # User rating: 1=positive, -1=negative, 0=unrated
     comment: str = ""
-    first_response_ms: int = 0           # 首响应时间
-    total_response_ms: int = 0           # 总响应时间
-    tool_count: int = 0                  # 工具调用次数
-    query_length: int = 0                # 问题长度
-    answer_length: int = 0               # 回答长度
-    completed: bool = True               # 是否正常完成
-    model_name: str = ""                 # 使用的模型名
+    first_response_ms: int = 0           # Time to first response
+    total_response_ms: int = 0           # Total response time
+    tool_count: int = 0                  # Tool call count
+    query_length: int = 0                # Question length
+    answer_length: int = 0               # Answer length
+    completed: bool = True               # Whether the interaction completed successfully
+    model_name: str = ""                 # Model name used
     timestamp: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 class OnlineEvalCollector:
-    """在线评估采集器。
+    """Online evaluation collector.
 
-    使用方式:
+    Usage:
         collector = OnlineEvalCollector()
         collector.record(record)
         summary = collector.summary(agent_version="v2")
@@ -56,7 +56,7 @@ class OnlineEvalCollector:
             self._records = self._records[-self._max:]
 
     def summary(self, agent_version: str = "") -> dict[str, Any]:
-        """按 agent_version 统计汇总指标。"""
+        """Aggregate metrics by agent_version."""
         records = self._records
         if agent_version:
             records = [r for r in records if r.agent_version == agent_version]
@@ -85,14 +85,14 @@ class OnlineEvalCollector:
         }
 
     def compare(self, version_a: str, version_b: str) -> dict[str, Any]:
-        """对比两个 Agent 版本的指标。"""
+        """Compare metrics for two Agent versions."""
         return {
             version_a: self.summary(version_a),
             version_b: self.summary(version_b),
         }
 
     def get_records(self, limit: int = 100) -> list[dict]:
-        """获取最近的评估记录。"""
+        """Return the most recent evaluation records."""
         return [
             {
                 "sessionId": r.session_id,

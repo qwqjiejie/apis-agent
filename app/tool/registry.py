@@ -1,15 +1,15 @@
-# TOOL_REGISTRY — 全局工具注册表 + @register_tool 装饰器
+# TOOL_REGISTRY: global tool registry and @register_tool decorator
 
 TOOL_REGISTRY: dict[str, object] = {}
 _TOOL_SOURCES: dict[str, str] = {}  # tool_name → module_name
 
 
 def register_tool(func):
-    """装饰器：将 @tool 函数自动注册到 TOOL_REGISTRY。
+    """Decorator that automatically registers @tool functions in TOOL_REGISTRY.
 
-    处理 @tool 装饰器改写 __module__ 的问题：
-    通过 func.func (sync) / func.coroutine (async) 获取真实的来源模块名。
-    同一模块的工具允许热重载覆盖，跨模块名称冲突则报错。
+    Handles @tool rewriting __module__ by reading the real source module from
+    func.func (sync) or func.coroutine (async). Hot reload may replace tools from
+    the same module; name conflicts across modules raise an error.
     """
     original = getattr(func, "coroutine", None) or getattr(func, "func", None) or func
     module_name = original.__module__
@@ -33,7 +33,7 @@ def register_tool(func):
 
 
 def unregister_module(module_name: str) -> list[str]:
-    """清除某模块注册的所有工具（热重载时调用）。"""
+    """Remove every tool registered by a module during hot reload."""
     to_remove = [name for name, src in _TOOL_SOURCES.items() if src == module_name]
     for name in to_remove:
         del TOOL_REGISTRY[name]

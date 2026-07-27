@@ -1,7 +1,8 @@
-"""Neo4j 知识图谱连接适配器。
+"""Neo4j knowledge graph connection adapter.
 
-Neo4j 为可选依赖，未配置或初始化失败时自动降级。
-所有图谱操作通过此管理器访问，业务层不直接依赖 Neo4j 驱动。
+Neo4j is optional and falls back automatically when unconfigured or initialization
+fails. All graph operations pass through this manager so the business layer does
+not depend directly on the Neo4j driver.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ logger = logging.getLogger("apis")
 
 
 class Neo4jManager:
-    """Neo4j 连接管理器。未配置时 available=False，所有操作静默跳过。"""
+    """Neo4j connection manager; when unconfigured, available=False and operations are skipped."""
 
     def __init__(self):
         self._driver = None
@@ -27,7 +28,7 @@ class Neo4jManager:
         return self._available
 
     async def initialize(self, uri: str = "", user: str = "", password: str = ""):
-        """初始化 Neo4j 连接。任一参数为空则跳过。"""
+        """Initialize the Neo4j connection, skipping it when any parameter is empty."""
         if not uri or not user or not password:
             logger.info("[Neo4j] 未配置，知识图谱功能降级")
             return
@@ -39,7 +40,7 @@ class Neo4jManager:
                 auth=(user, password),
                 connection_timeout=get_settings().external_connect_timeout_seconds,
             )
-            # 连通性验证
+            # Connectivity check
             async with self._driver.session() as session:
                 await session.run("RETURN 1")
             self._available = True
@@ -67,7 +68,7 @@ class Neo4jManager:
             self._available = False
 
     async def run_cypher(self, query: str, params: dict | None = None) -> list[dict[str, Any]]:
-        """执行 Cypher 查询，返回记录列表。"""
+        """Execute a Cypher query and return its records."""
         if not self._available or not self._driver:
             return []
         try:
@@ -80,7 +81,7 @@ class Neo4jManager:
             return []
 
     async def upsert_entity(self, label: str, name: str, properties: dict | None = None):
-        """创建或更新实体节点。"""
+        """Create or update an entity node."""
         props = properties or {}
         props["name"] = name
         props_str = ", ".join(f"{k}: ${k}" for k in props)
@@ -91,7 +92,7 @@ class Neo4jManager:
 
     async def upsert_relation(self, from_label: str, from_name: str,
                                rel_type: str, to_label: str, to_name: str):
-        """创建或更新实体间的关系。"""
+        """Create or update a relationship between entities."""
         await self.run_cypher(
             f"""MERGE (a:{from_label} {{name: $from_name}})
                 MERGE (b:{to_label} {{name: $to_name}})
@@ -100,7 +101,7 @@ class Neo4jManager:
         )
 
     async def search_related(self, keyword: str, max_hops: int = 2, limit: int = 20) -> list[dict]:
-        """搜索与关键词相关的实体和关系。"""
+        """Search for entities and relationships related to the keywords."""
         return await self.run_cypher(
             f"""MATCH (n)
                 WHERE n.name CONTAINS $keyword

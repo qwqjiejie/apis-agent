@@ -1,14 +1,14 @@
-"""TaskExecutor — 完整后台任务执行引擎。
+"""TaskExecutor, the complete background task execution engine.
 
-支持：
+Supports:
 - submit / cancel / get_status / list_tasks
 - HITL: interrupt(waiting_human) + resume
-- 快照持久化（生产使用 PG Store，基础设施不可用时降级内存）
-- 优雅关闭：drain → 等待 → 超时打快照 → cancel
-- 审批兜底：连续 3 轮未处理审批标记强制中断
-- Journal: 结构化执行日志
-- DeadLetter: 关键操作失败重试
-- EventBus: 状态变更事件广播
+- Snapshot persistence (PG Store in production, in-memory fallback when unavailable)
+- Graceful shutdown: drain -> wait -> snapshot on timeout -> cancel
+- Approval safeguard: force an interrupt after three rounds with an unhandled approval marker
+- Journal: structured execution log
+- DeadLetter: retries for failed critical operations
+- EventBus: state-change event broadcasting
 """
 
 import asyncio
@@ -34,7 +34,7 @@ MAX_UNHANDLED_APPROVAL_ROUNDS = 3
 
 
 class ApprovalNotHandledError(Exception):
-    """LLM 连续多轮未处理审批标记时触发。"""
+    """Raised when the LLM leaves an approval marker unhandled for multiple rounds."""
     def __init__(self, task_id: str, rounds: int, approval_id: str = ""):
         self.task_id = task_id
         self.rounds = rounds
@@ -43,7 +43,7 @@ class ApprovalNotHandledError(Exception):
 
 
 class TaskExecutor:
-    """后台任务执行引擎。"""
+    """Background task execution engine."""
 
     def __init__(
         self,
@@ -86,7 +86,7 @@ class TaskExecutor:
     def dead_letter_queue(self) -> DeadLetterQueue:
         return self._dead_letter_queue
 
-    # ── 对外接口 ──────────────────────────────────
+    # Public API
 
     async def submit(
         self,
@@ -137,7 +137,7 @@ class TaskExecutor:
         *,
         user_id: str = "",
     ) -> bool:
-        """恢复挂起的任务（HITL 审批完成）。"""
+        """Resume a suspended task after HITL approval."""
         action = resume_data.get("action", "approved")
         if action not in {"approved", "rejected"}:
             raise ValueError(f"不支持的审批动作: {action}")
@@ -187,7 +187,7 @@ class TaskExecutor:
         return True
 
     async def _drive(self, snapshot: TaskSnapshot, stream_factory) -> None:
-        """消费首次执行或 checkpoint 续跑事件，并统一持久化生命周期。"""
+        """Consume initial or resumed checkpoint events and persist a unified lifecycle."""
         task_id = snapshot.task_id
         parts = [snapshot.result] if snapshot.result else []
 
@@ -354,7 +354,7 @@ class TaskExecutor:
         *,
         user_id: str = "",
     ) -> list[dict]:
-        """返回某会话的所有任务状态（供 /chat 注入已完成任务结果）。"""
+        """Return all task states for a session so /chat can inject completed results."""
         return [
             {
                 "taskId": t.task_id,
@@ -374,7 +374,7 @@ class TaskExecutor:
     def _is_owned_by(snapshot: TaskSnapshot, user_id: str) -> bool:
         return not user_id or snapshot.user_id == user_id
 
-    # ── 优雅关闭 ──────────────────────────────────
+    # Graceful shutdown
 
     async def drain(self):
         self._draining = True
@@ -407,15 +407,15 @@ class TaskExecutor:
         logger.info("[TaskExecutor] 关闭完成")
 
     async def recover_tasks(self):
-        """启动时恢复未完成的任务。
+        """Recover unfinished tasks at startup.
 
-        - WAITING_HUMAN：保留挂起状态，等待人工 resume
-        - EXECUTING/CREATED：服务重启时这些任务已丢失运行时句柄，标记为取消
+        - WAITING_HUMAN: remain suspended and wait for a manual resume.
+        - EXECUTING/CREATED: runtime handles were lost during restart, so mark them cancelled.
         """
         recoverable = await self._store.list_by_status(TaskStatus.WAITING_HUMAN)
         recovered = 0
         for snapshot in recoverable:
-            # 只注册句柄，等待人工 resume
+            # Register only the handle and wait for a manual resume.
             recovered += 1
             logger.info(f"[TaskExecutor] 恢复挂起任务: {snapshot.task_id}")
 
@@ -435,7 +435,7 @@ class TaskExecutor:
             )
         return recovered
 
-    # ── 审批兜底检测 ──────────────────────────────
+    # Approval safeguard detection
 
     def _check_approval_marker(self, task_id: str, content: str):
         if APPROVAL_MARKER not in content:
@@ -515,7 +515,7 @@ class TaskExecutor:
 
     @staticmethod
     def _event_payload(event: dict) -> dict:
-        """将 Executor 的 SSE 包装事件转换为 TaskExecutor 内部事件。"""
+        """Convert Executor SSE wrapper events to TaskExecutor internal events."""
         if "type" in event or "_task_status" in event:
             return event
         data = event.get("data")

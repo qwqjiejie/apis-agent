@@ -1,1 +1,1 @@
-"""按业务能力组织的应用模块。"""
+"""Application modules organized by business capability."""

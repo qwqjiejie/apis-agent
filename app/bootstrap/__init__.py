@@ -1,4 +1,4 @@
-"""应用启动与依赖装配。"""
+"""Application startup and dependency assembly."""
 
 from app.bootstrap.container import (
     ApplicationContainer,

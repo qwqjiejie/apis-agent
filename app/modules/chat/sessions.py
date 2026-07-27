@@ -1,4 +1,4 @@
-"""对话会话仓储用例。"""
+"""Conversation session repository use cases."""
 
 from datetime import datetime, timezone
 
@@ -64,7 +64,7 @@ class Store(BaseStore):
         }
 
     def get_session_owner(self, session_id: str) -> str | None:
-        """返回会话归属；None 表示会话不存在，空字符串表示历史脏数据。"""
+        """Return session ownership; None means absent and an empty string means legacy dirty data."""
         with self._repo() as repo:
             rows = repo.find_by_session_id(session_id, limit=1)
         if not rows:
@@ -72,7 +72,7 @@ class Store(BaseStore):
         return rows[-1].user_id or ""
 
     def touch_last_active(self, session_id: str):
-        """更新会话最后活跃时间（当前表结构为更新该 session 所有行的 updated_at）。"""
+        """Update last activity by setting updated_at on all rows for the session."""
         with session_scope() as db:
             db.execute(
                 text(

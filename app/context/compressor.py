@@ -3,7 +3,7 @@ from app.config.settings import get_settings
 
 
 def compress_layer_1(messages: list) -> list:
-    """对旧轮次的搜索结果和长回答做占位符压缩，保留最近 N 轮完整内容。"""
+    """Compress old search results and long answers while preserving the latest N turns."""
     keep = get_settings().compression_layer_1_keep_recent_rounds
     rounds = _split_rounds(messages)
     if len(rounds) <= keep:
@@ -30,7 +30,7 @@ def _is_search_result(content: str) -> bool:
 
 
 def _split_rounds(messages: list) -> list[list]:
-    """将消息列表按 user 消息分割为轮次列表。"""
+    """Split a message list into turns at user messages."""
     rounds = []
     current = []
     for msg in messages:
@@ -45,7 +45,7 @@ def _split_rounds(messages: list) -> list[list]:
 
 
 async def compress_layer_2(messages: list, llm, max_tokens: int) -> list:
-    """用 LLM 将旧轮次摘要为一句话，注入为 system 消息。"""
+    """Summarize old turns with the LLM and inject the summary as a system message."""
     keep = get_settings().compression_layer_1_keep_recent_rounds
     rounds = _split_rounds(messages)
     if len(rounds) <= keep:

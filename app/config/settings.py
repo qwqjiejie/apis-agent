@@ -15,34 +15,34 @@ def _get_env_file() -> Path:
 
 
 class Settings(BaseSettings):
-    # 运行环境与数据目录
+    # Runtime environment and data directory
     app_env: str = "development"
     data_dir: str = "~/.local/share/apis-agent"
 
-    # LLM 配置
+    # LLM configuration
     llm_api_key: str = ""
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-4o"
-    fallback_model: str = ""  # 降级模型名（留空则不启用降级）
+    fallback_model: str = ""  # Fallback model name (leave empty to disable fallback)
 
-    # 视觉模型配置（图片识别）
+    # Vision model configuration (image recognition)
     vision_model: str = "qwen3.7-plus"
 
-    # 搜索配置
+    # Search configuration
     tavily_api_key: str = ""
 
-    # 服务配置
+    # Service configuration
     server_host: str = "0.0.0.0"
     server_port: int = 8080
     log_level: str = "INFO"
     jwt_secret: str = ""
 
-    # Agent 配置
+    # Agent configuration
     max_agent_iterations: int = 5
     max_history_rounds: int = 20
     max_query_length: int = 10000
 
-    # PostgreSQL 配置 — 业务数据库
+    # PostgreSQL configuration for application data
     pg_host: str = "127.0.0.1"
     pg_port: int = 5432
     pg_user: str = "postgres"
@@ -51,11 +51,11 @@ class Settings(BaseSettings):
     pg_pool_size: int = 10
     pg_max_overflow: int = 20
 
-    # PostgreSQL — LangGraph 专用连接（checkpointer + store）
-    # 留空则自动从 pg_* 拼接
+    # Dedicated PostgreSQL connection for LangGraph (checkpointer and store)
+    # Leave empty to build it automatically from pg_* settings.
     langgraph_db_url: str = ""
 
-    # MinIO 配置
+    # MinIO configuration
     minio_host: str = ""
     minio_port: int = 9000
     minio_access_key: str = ""
@@ -67,58 +67,58 @@ class Settings(BaseSettings):
     evaluation_results_dir: str = "evaluations"
     max_upload_size_mb: int = 20
 
-    # Milvus 配置
+    # Milvus configuration
     milvus_host: str = ""
     milvus_port: int = 19530
     milvus_user: str = ""
     milvus_pass: str = ""
     milvus_db: str = "default"
 
-    # Redis 配置
+    # Redis configuration
     redis_host: str = "127.0.0.1"
     redis_port: int = 6379
     redis_db: int = 0
     redis_password: str = ""
 
-    # Neo4j 知识图谱配置（可选）
+    # Neo4j knowledge graph configuration (optional)
     neo4j_uri: str = ""
     neo4j_user: str = ""
     neo4j_password: str = ""
 
-    # Embedding 配置
+    # Embedding configuration
     embedding_model: str = "text-embedding-v4"
     embedding_dim: int = 1024
 
-    # 任务控制配置
+    # Task control configuration
     task_lock_timeout_seconds: int = 300
 
-    # 外部基础设施可靠性
+    # External infrastructure reliability
     external_connect_timeout_seconds: float = 5.0
     external_operation_timeout_seconds: float = 30.0
     external_retry_attempts: int = 3
 
-    # 深度研究配置
+    # Deep-research configuration
     deep_research_max_concurrency: int = 3
     deep_research_max_iterations: int = 3
     deep_research_max_sub_tasks: int = 6
 
-    # 模型网关配置
+    # Model gateway configuration
     gateway_health_probe_interval_sec: int = 30
     gateway_circuit_breaker_threshold: int = 5
     gateway_circuit_breaker_cooldown_sec: int = 30
 
-    # 限流配置
+    # Rate-limit configuration
     rate_limit_enabled: bool = True
     rate_limit_user_per_min: int = 60
     rate_limit_ip_per_min: int = 300
     rate_limit_window_sec: int = 60
 
-    # Langfuse 追踪配置（留空则禁用）
+    # Langfuse tracing configuration (leave empty to disable)
     langfuse_public_key: str = ""
     langfuse_secret_key: str = ""
     langfuse_host: str = ""
 
-    # 上下文压缩配置
+    # Context compression configuration
     compression_enabled: bool = True
     compression_layer_1_keep_recent_rounds: int = 2
     compression_layer_2_threshold_ratio: float = 0.75

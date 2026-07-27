@@ -1,1 +1,1 @@
-"""Redis 适配器。"""
+"""Redis adapters."""

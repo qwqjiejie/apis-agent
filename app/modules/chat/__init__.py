@@ -1,1 +1,1 @@
-"""对话、会话与反馈业务能力。"""
+"""Conversation, session, and feedback capabilities."""

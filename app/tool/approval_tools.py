@@ -1,4 +1,4 @@
-"""审批工具 — request_approval / read_task_journal。"""
+"""Approval tools: request_approval and read_task_journal."""
 
 import logging
 
@@ -13,14 +13,14 @@ logger = logging.getLogger("apis")
 @register_tool
 @tool
 async def request_approval(approval_id: str, description: str) -> str:
-    """发起人审审批请求。
+    """Request human approval.
 
-    当 Specialist 输出中出现 ``[HUMAN_APPROVAL_REQUIRED]`` 标记时调用此工具。
-    Executor 配置了 interrupt_on，调用后执行自动挂起，等待人类决策。
+    Call this tool when Specialist output contains ``[HUMAN_APPROVAL_REQUIRED]``.
+    Executor configures interrupt_on, so execution suspends and waits for a decision.
 
     Args:
-        approval_id: 审批请求唯一标识
-        description: 审批内容描述
+        approval_id: Unique identifier for the approval request.
+        description: Description of the requested approval.
     """
     return f"[HUMAN_APPROVAL_REQUIRED]\napproval_id: {approval_id}\ndescription: {description}\n状态: 等待人工审批"
 
@@ -28,10 +28,10 @@ async def request_approval(approval_id: str, description: str) -> str:
 @register_tool
 @tool
 async def read_task_journal(task_id: str = "") -> str:
-    """读取当前任务的执行日志，了解已完成的步骤和关键决策。
+    """Read the current task log to inspect completed steps and key decisions.
 
     Args:
-        task_id: 任务编号。不传则读取当前任务。
+        task_id: Task ID; omit it to read the current task.
     """
     runtime = get_application_container()
     task_executor = runtime.task_executor

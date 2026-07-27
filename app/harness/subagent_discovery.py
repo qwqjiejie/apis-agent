@@ -8,7 +8,7 @@ SPECIALIST_DIR = Path(__file__).resolve().parent.parent / "subagents"
 
 
 def _parse_agent_md(filepath: Path) -> dict | None:
-    """解析 AGENT.md 文件，返回 {name, description, system_prompt, allowed_tools}。"""
+    """Parse an AGENT.md file and return {name, description, system_prompt, allowed_tools}."""
     try:
         content = filepath.read_text(encoding="utf-8")
     except Exception:
@@ -41,7 +41,7 @@ def _parse_agent_md(filepath: Path) -> dict | None:
 
 
 def discover_specialists() -> list[dict]:
-    """扫描 subagents/ 目录，返回所有已发现的子 Agent 定义。"""
+    """Scan subagents/ and return all discovered SubAgent definitions."""
     if not SPECIALIST_DIR.is_dir():
         return []
 

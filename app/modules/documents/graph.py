@@ -1,9 +1,9 @@
-"""GraphRAG — 文档知识图谱增强检索。
+"""GraphRAG retrieval enhanced by a document knowledge graph.
 
-在向量检索基础上，通过 Neo4j 知识图谱补充关联实体和关系，
-提升回答的完整性和准确性。
+Supplements vector retrieval with related entities and relationships from the
+Neo4j knowledge graph to improve answer completeness and accuracy.
 
-Neo4j 不可用时自动降级为空操作。
+Falls back to a no-op when Neo4j is unavailable.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ logger = logging.getLogger("apis")
 
 
 class GraphRAGService:
-    """知识图谱增强检索服务。"""
+    """Knowledge-graph-enhanced retrieval service."""
 
     def __init__(self, neo4j_manager=None):
         self._neo4j = neo4j_manager
@@ -25,13 +25,13 @@ class GraphRAGService:
 
     async def extract_keywords(self, query: str, context: str = "",
                                 max_keywords: int = 5) -> list[str]:
-        """从查询和上下文中提取图谱搜索关键词。
+        """Extract graph search keywords from the query and context.
 
-        委托给 LLM 提取 + 启发式回退。
+        Delegate extraction to the LLM with a heuristic fallback.
         """
-        # 启发式：取 query 中 2-5 个字的连续片段
+        # Heuristic: take contiguous 2-5 character segments from the query.
         keywords = []
-        # 简单分词
+        # Simple tokenization
         import re
         words = re.findall(r'[一-鿿\w]{2,6}', query)
         keywords = list(set(words))[:max_keywords]
@@ -40,7 +40,7 @@ class GraphRAGService:
             words = re.findall(r'[一-鿿\w]{2,6}', context[:500])
             keywords = list(set(words))[:max_keywords]
 
-        # LLM 提取（如需要精确提取）
+        # LLM extraction when precision is needed
         if not keywords:
             return [query[:10]]
 
@@ -49,17 +49,17 @@ class GraphRAGService:
     async def graph_rag(self, keywords: list[str], question: str = "",
                         max_entities: int = 15, max_relations: int = 30,
                         max_hops: int = 2) -> GraphContext | None:
-        """执行图谱增强检索。
+        """Execute graph-enhanced retrieval.
 
         Args:
-            keywords: 搜索关键词列表
-            question: 用户原始问题（用于相关性过滤）
-            max_entities: 最大实体数
-            max_relations: 最大关系数
-            max_hops: 最大跳数
+            keywords: Search keyword list.
+            question: Original user question used for relevance filtering.
+            max_entities: Maximum entity count.
+            max_relations: Maximum relationship count.
+            max_hops: Maximum hop count.
 
         Returns:
-            GraphContext 或 None（图谱不可用时）
+            GraphContext, or None when the graph is unavailable.
         """
         if not self.available:
             return None
@@ -72,7 +72,7 @@ class GraphRAGService:
         if not all_results:
             return None
 
-        # 去重 + 限流
+        # Deduplicate and limit results.
         seen = set()
         entities: list[dict] = []
         relations: list[dict] = []
@@ -102,7 +102,7 @@ class GraphRAGService:
         return context
 
     def format_context(self, ctx) -> str:
-        """将 GraphContext 格式化为 LLM 可读的文本。"""
+        """Format GraphContext as LLM-readable text."""
         if ctx is None or ctx.is_empty():
             return ""
 
@@ -122,7 +122,7 @@ class GraphRAGService:
 
 
 class GraphContext:
-    """图谱检索上下文。"""
+    """Graph retrieval context."""
 
     def __init__(self, entities: list[dict] | None = None,
                  relations: list[dict] | None = None):

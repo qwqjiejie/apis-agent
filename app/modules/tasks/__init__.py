@@ -1,1 +1,1 @@
-"""后台任务、审批恢复、事件和可靠性能力。"""
+"""Background tasks, approval resume, events, and reliability capabilities."""

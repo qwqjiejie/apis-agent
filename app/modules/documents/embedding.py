@@ -1,4 +1,4 @@
-"""文档向量化服务。"""
+"""Document embedding service."""
 
 import logging
 

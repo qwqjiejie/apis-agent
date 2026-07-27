@@ -1,9 +1,9 @@
-"""MinerUReader — MinerU PDF 智能解析引擎。
+"""MinerUReader, an intelligent MinerU PDF parsing engine.
 
-MinerU 是一款开源的 PDF 解析工具，可将 PDF 转为结构化 Markdown，
-保留标题层级、表格、公式等原始排版信息。
+MinerU is an open-source PDF parser that converts PDFs to structured Markdown
+while preserving heading levels, tables, formulas, and other layout information.
 
-MinerU 不可用时自动降级为 pdfplumber。
+Falls back automatically to pdfplumber when MinerU is unavailable.
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ logger = logging.getLogger("apis")
 
 
 class MinerUReader:
-    """MinerU PDF 智能解析引擎。
+    """Intelligent MinerU PDF parsing engine.
 
-    使用方式:
+    Usage:
         reader = MinerUReader()
         if reader.available:
             result = await reader.parse(pdf_path)
@@ -39,7 +39,7 @@ class MinerUReader:
         self._formula_enable = formula_enable
         self._table_enable = table_enable
         self._timeout = timeout_seconds
-        self._available: bool | None = None  # None = 未检测
+        self._available: bool | None = None  # None means not yet checked.
 
     def is_available(self) -> bool:
         if self._available is None:
@@ -51,7 +51,7 @@ class MinerUReader:
         return self.is_available()
 
     def _check_cli(self) -> bool:
-        """检查 magic-pdf CLI 是否可用。"""
+        """Check whether the magic-pdf CLI is available."""
         try:
             result = subprocess.run(
                 ["magic-pdf", "--version"],
@@ -71,14 +71,14 @@ class MinerUReader:
             return False
 
     async def parse(self, pdf_path: str | Path, output_dir: str | Path | None = None) -> str | None:
-        """解析 PDF 文件，返回 Markdown 文本。
+        """Parse a PDF file and return Markdown text.
 
         Args:
-            pdf_path: PDF 文件路径
-            output_dir: 输出目录（默认自动生成临时目录）
+            pdf_path: Path to the PDF file.
+            output_dir: Output directory; a temporary directory is created by default.
 
         Returns:
-            解析后的 Markdown 文本，失败返回 None
+            Parsed Markdown text, or None on failure.
         """
         if not self.is_available():
             return None
@@ -122,10 +122,10 @@ class MinerUReader:
                 logger.warning(f"[MinerU] 解析失败: {stderr.decode()[:200]}")
                 return None
 
-            # 读取输出的 Markdown 文件
+            # Read the generated Markdown file.
             md_files = list(output_dir.glob("*.md"))
             if not md_files:
-                # 尝试在子目录中查找
+                # Search subdirectories as a fallback.
                 for sub in output_dir.iterdir():
                     if sub.is_dir():
                         md_files = list(sub.glob("*.md"))
@@ -147,7 +147,7 @@ class MinerUReader:
             return None
 
     def parse_sync(self, pdf_path: str | Path, output_dir: str | Path | None = None) -> str | None:
-        """同步版 parse（用于线程池）。"""
+        """Synchronous parse variant for thread-pool execution."""
         import asyncio
         try:
             loop = asyncio.get_running_loop()

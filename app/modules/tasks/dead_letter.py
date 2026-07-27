@@ -1,4 +1,4 @@
-"""任务持久化死信队列，用于重试快照和 Journal 等关键写操作。"""
+"""Task persistence dead-letter queue for retrying snapshots, Journal entries, and other critical writes."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ DEAD_LETTER_LIMIT = 1000
 
 
 class DeadLetterQueue:
-    """PG 优先、内存兜底的失败操作队列。"""
+    """Failed-operation queue backed by PostgreSQL with an in-memory fallback."""
 
     def __init__(self, store=None):
         self._store = store
@@ -141,5 +141,5 @@ class DeadLetterQueue:
 
     @property
     def pending_count(self) -> int:
-        """内存兜底中的待处理数量；完整数量使用 list_pending。"""
+        """Return the in-memory pending count; use list_pending for the complete count."""
         return len(self._memory)

@@ -1,15 +1,15 @@
-"""统一异常类层次结构。
+"""Unified exception hierarchy.
 
-将所有异常归为三类：
-- ApisAgentError（基类）：所有业务异常的根
-- InfrastructureError：基础设施不可用（PostgreSQL/Redis/Milvus/MinIO），可降级恢复
-- ValidationError：用户输入不合法（文件过大、类型不支持等），需提示用户
-- AgentExecutionError：Agent 运行时异常，需记录日志并通知调用方
+All exceptions are grouped into three categories:
+- ApisAgentError (base class): root of all application exceptions.
+- InfrastructureError: infrastructure is unavailable and may allow fallback.
+- ValidationError: invalid user input that must be reported to the user.
+- AgentExecutionError: Agent runtime errors that must be logged and reported.
 """
 
 
 class ApisAgentError(Exception):
-    """所有业务异常的基类。"""
+    """Base class for all application exceptions."""
 
     def __init__(self, message: str, code: int = 500):
         super().__init__(message)
@@ -18,11 +18,11 @@ class ApisAgentError(Exception):
 
 
 # =============================================================================
-# 基础设施异常 — 外部服务不可用，可降级恢复
+# Infrastructure errors: external services are unavailable and fallback may be possible.
 # =============================================================================
 
 class InfrastructureError(ApisAgentError):
-    """基础设施不可用。调用方可捕获此类异常做降级处理。"""
+    """Infrastructure is unavailable; callers may catch this exception to apply fallback behavior."""
 
     def __init__(self, message: str, service: str = ""):
         super().__init__(message, code=503)
@@ -50,11 +50,11 @@ class MinIOError(InfrastructureError):
 
 
 # =============================================================================
-# 输入验证异常 — 用户输入不合法，需提示用户修正
+# Input validation errors: user input is invalid and must be corrected.
 # =============================================================================
 
 class ValidationError(ApisAgentError):
-    """用户输入不合法。message 会直接展示给用户。"""
+    """User input is invalid; message is displayed directly to the user."""
 
     def __init__(self, message: str):
         super().__init__(message, code=400)
@@ -89,11 +89,11 @@ class AgentBusyError(ValidationError):
 
 
 # =============================================================================
-# Agent 执行异常 — 运行时错误，需记录日志
+# Agent execution errors: runtime failures that must be logged.
 # =============================================================================
 
 class AgentExecutionError(ApisAgentError):
-    """Agent 运行时异常。"""
+    """Agent runtime error."""
 
     def __init__(self, message: str):
         super().__init__(message, code=500)

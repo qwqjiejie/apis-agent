@@ -1,4 +1,4 @@
-"""任务上下文、生命周期快照、Journal 与任务仓储。"""
+"""Task context, lifecycle snapshots, Journal, and task repositories."""
 
 import asyncio
 import uuid
@@ -12,7 +12,7 @@ from typing import Any, Protocol
 
 @dataclass(frozen=True)
 class ChatContext:
-    """贯穿 HTTP、Agent、工具和后台任务的身份上下文。"""
+    """Identity context shared across HTTP, Agents, tools, and background tasks."""
 
     user_id: str = ""
     session_id: str = ""
@@ -28,7 +28,7 @@ class ChatContext:
 
 
 class TaskContextManager:
-    """基于 ContextVar 的并发安全请求/任务上下文管理器。"""
+    """Concurrency-safe request/task context manager based on ContextVar."""
 
     def __init__(self):
         self._current: ContextVar[ChatContext] = ContextVar(
@@ -65,10 +65,10 @@ class TaskStatus(str, Enum):
 
 @dataclass
 class TaskSnapshot:
-    """任务执行快照 — 完整生命周期数据。
+    """Task execution snapshot containing complete lifecycle data.
 
-    包含任务标识、目标、状态、结果、HITL 中断信息。
-    支持 snapshot_json 序列化到持久化存储（PG Store / 内存）。
+    Contains task identity, goals, state, results, and HITL interruption details.
+    Supports snapshot_json serialization to persistent storage (PG Store or memory).
     """
     task_id: str
     conversation_id: str = ""
@@ -89,7 +89,7 @@ class TaskSnapshot:
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
     updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
-    # 运行时状态（不参与持久化）
+    # Runtime state excluded from persistence
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
     _task_ref: asyncio.Task | None = field(default=None, repr=False)
 
@@ -153,7 +153,7 @@ class TaskSnapshot:
 
 @dataclass
 class JournalEntry:
-    """任务执行日志中的一条记录。"""
+    """One entry in a task execution log."""
     step: int
     event: str = ""           # specialist_result / approval_requested / decision / error / completed
     description: str = ""
@@ -186,7 +186,7 @@ TASK_SEARCH_LIMIT = 1000
 
 
 class TaskStore(Protocol):
-    """任务快照仓储协议。"""
+    """Task snapshot repository protocol."""
 
     async def save(self, snapshot: TaskSnapshot) -> None: ...
 
@@ -212,7 +212,7 @@ class TaskStore(Protocol):
 
 
 class MemoryTaskStore:
-    """PG 不可用时使用的进程内降级仓储。"""
+    """In-process fallback repository used when PostgreSQL is unavailable."""
 
     def __init__(self):
         self._tasks: dict[str, TaskSnapshot] = {}
@@ -272,7 +272,7 @@ class MemoryTaskStore:
 
 
 class PgTaskStore:
-    """基于 LangGraph AsyncPostgresStore 的持久化任务仓储。"""
+    """Persistent task repository based on LangGraph AsyncPostgresStore."""
 
     def __init__(self, store: Any):
         if store is None:

@@ -6,7 +6,7 @@ from app.tool.registry import TOOL_REGISTRY, register_tool, unregister_module  #
 
 logger = logging.getLogger("apis")
 
-# 自动发现并导入 tools/ 下所有 .py 模块（跳过 _ 前缀和 registry）
+# Discover and import all .py modules under tools/, excluding underscore-prefixed files and registry.
 _tools_dir = Path(__file__).parent
 for _file in sorted(_tools_dir.glob("*.py")):
     _name = _file.stem

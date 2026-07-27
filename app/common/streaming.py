@@ -3,33 +3,33 @@ from enum import StrEnum
 
 
 class StreamEventType(StrEnum):
-    # Agent 生命周期
+    # Agent lifecycle
     AGENT_START = "agent_start"
     COMPLETE = "complete"
     PAUSED = "paused"
 
-    # 输出
+    # Output
     THINKING = "thinking"
     TEXT = "text"
     STAGE_OUTPUT = "stage_output"
 
-    # 工具
+    # Tools
     TOOL_START = "tool_start"
     TOOL_END = "tool_end"
 
-    # 任务清单
+    # Task list
     TODO_PROGRESS = "todo_progress"
 
-    # 引用/推荐
+    # References and recommendations
     REFERENCE = "reference"
     RECOMMEND = "recommend"
 
-    # 错误/状态
+    # Errors and status
     ERROR = "error"
     STATUS = "status"
     TASK_STATUS = "task_status"
 
-    # 深度研究阶段
+    # Deep-research stages
     PHASE_START = "phase_start"
     PHASE_END = "phase_end"
     TASK_START = "task_start"
@@ -37,7 +37,7 @@ class StreamEventType(StrEnum):
     PLAN = "plan"
     CRITIQUE = "critique"
 
-    # 文件/Shell
+    # Files and shell
     FILE_READY = "file_ready"
     CONFIRM_SHELL = "confirm_shell"
 

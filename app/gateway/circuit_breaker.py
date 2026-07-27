@@ -8,11 +8,11 @@ logger = logging.getLogger("apis")
 
 
 class CircuitBreaker:
-    """标准三态熔断器: CLOSED → OPEN → HALF_OPEN → CLOSED。
+    """Standard three-state circuit breaker: CLOSED -> OPEN -> HALF_OPEN -> CLOSED.
 
-    CLOSED: 正常放行，连续失败 ≥ threshold 触发熔断
-    OPEN: 拒绝请求（快速失败），冷却 cooldown_seconds 后进入 HALF_OPEN
-    HALF_OPEN: 允许少量探测请求，成功则恢复 CLOSED，失败则重新 OPEN
+    CLOSED: allow requests; consecutive failures >= threshold open the circuit.
+    OPEN: reject requests immediately; enter HALF_OPEN after cooldown_seconds.
+    HALF_OPEN: allow a few probes; success closes the circuit and failure reopens it.
     """
 
     def __init__(self, failure_threshold: int = 5, cooldown_seconds: float = 30.0,
@@ -31,7 +31,7 @@ class CircuitBreaker:
         return self.state == CircuitState.OPEN
 
     async def before_request(self) -> bool:
-        """每次模型调用前检查。返回 True 放行，False 拒绝。"""
+        """Check before each model call; return True to allow it or False to reject it."""
         async with self._lock:
             if self.state == CircuitState.CLOSED:
                 return True

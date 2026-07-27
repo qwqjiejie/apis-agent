@@ -1,12 +1,13 @@
-"""Agent 统一工厂 — 基于 deepagents.create_deep_agent + SubAgent。
+"""Unified agent factory based on deepagents.create_deep_agent and SubAgent.
 
-Triage 和 Executor 使用同一工厂，仅参数不同。
+Triage and Executor use the same factory with different parameters.
 
-deepagents 内置中间件栈:
-  TodoList → Filesystem → SubAgent → Summarization → PatchToolCalls
-  → HumanInTheLoop（interrupt_on 配置时启用）
+Built-in deepagents middleware stack:
+  TodoList -> Filesystem -> SubAgent -> Summarization -> PatchToolCalls
+  -> HumanInTheLoop (enabled when interrupt_on is configured)
 
-SubAgent 通过 AGENT.md 声明式定义，LLM 通过内置 ``task`` 工具原生 spawn。
+SubAgents are declared through AGENT.md files and spawned natively by the LLM via
+the built-in ``task`` tool.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ logger = logging.getLogger("apis")
 
 
 def _build_llm(gateway=None):
-    """构建 LLM，优先从网关获取。"""
+    """Build the LLM, preferring the model gateway when available."""
 
     if gateway is not None:
         chain = gateway.get_model_chain()
@@ -54,10 +55,10 @@ def _build_llm(gateway=None):
 
 
 def _build_subagents_from_specialists() -> list[SubAgent]:
-    """从 app/subagents/ 扫描 AGENT.md，构建 SubAgent 列表。
+    """Scan AGENT.md files under app/subagents/ and build the SubAgent list.
 
-    每个 SubAgent 拥有独立的 system_prompt 和 allowed_tools。
-    LLM 通过 deepagents 内置的 ``task`` 工具原生 spawn 子代理。
+    Each SubAgent has an independent system_prompt and allowed_tools list.
+    The LLM spawns SubAgents natively through deepagents' built-in ``task`` tool.
     """
 
 
@@ -68,7 +69,7 @@ def _build_subagents_from_specialists() -> list[SubAgent]:
     for spec in specialists:
         name = spec["name"]
         allowed_names = spec.get("allowed_tools", [])
-        # 按名从 TOOL_REGISTRY 取工具对象
+        # Resolve tool objects from TOOL_REGISTRY by name.
         tools = [TOOL_REGISTRY[n] for n in allowed_names if n in TOOL_REGISTRY]
 
         sub: SubAgent = {
@@ -84,13 +85,13 @@ def _build_subagents_from_specialists() -> list[SubAgent]:
 
 
 def _build_external_tools() -> list:
-    """构建额外工具列表（deepagents 内置工具之外的工具）。
+    """Build the list of tools not already provided by deepagents.
 
-    排除与 deepagents 内置工具重复的文件系统工具和 grep。
+    Exclude filesystem tools and grep that duplicate built-in deepagents tools.
     """
 
 
-    # deepagents 已内置: ls, read_file, write_file, edit_file, glob, grep, execute
+    # deepagents already provides: ls, read_file, write_file, edit_file, glob, grep, execute
     _builtin = {"write_file", "edit_file", "glob_files", "grep_tool", "bash_tool"}
 
     tools = []
@@ -102,20 +103,21 @@ def _build_external_tools() -> list:
 
 def _build_middleware(*, model_run_limit: int = 15, tool_run_limit: int = 50,
                       tool_thread_limit: int = 50) -> list:
-    """构建领域定制中间件栈。
+    """Build the domain-specific middleware stack.
 
-    接入 deepagents create_deep_agent 的 middleware 参数，使以下能力在
-    Agent 链路真正生效（之前 self.agent 未传 middleware，重试/限流为死代码）：
+    Pass middleware to deepagents create_deep_agent so the following capabilities
+    take effect in the Agent pipeline (they were previously unreachable because
+    self.agent did not receive middleware):
 
-    - ModelCallLimitMiddleware: 单次请求/会话模型调用上限，防止死循环
-    - ModelRetryMiddleware: 模型调用失败快速重试（指数退避）
-    - ToolCallLimitMiddleware: 全局 + 按工具调用次数限制
-    - ToolRetryMiddleware: 工具调用失败指数退避重试
+    - ModelCallLimitMiddleware: caps model calls per request/session to prevent loops
+    - ModelRetryMiddleware: quickly retries failed model calls with exponential backoff
+    - ToolCallLimitMiddleware: limits tool calls globally and per tool
+    - ToolRetryMiddleware: retries failed tool calls with exponential backoff
 
     Args:
-        model_run_limit: 单次请求模型调用上限（triage 较紧，executor 宽松）
-        tool_run_limit: 单工具单次请求调用上限
-        tool_thread_limit: 单工具整会话调用上限
+        model_run_limit: Per-request model-call limit (tighter for Triage, looser for Executor).
+        tool_run_limit: Per-request call limit for each tool.
+        tool_thread_limit: Per-session call limit for each tool.
     """
     return [
         ModelCallLimitMiddleware(run_limit=model_run_limit, exit_behavior="end"),
@@ -134,16 +136,16 @@ async def create_triage_agent(
     extra_tools: list | None = None,
     middleware: list | None = None,
 ):
-    """创建 Triage DeepAgent — 统一入口分流。
+    """Create the Triage DeepAgent, the unified routing entrypoint.
 
-    Triage 持有额外工具（搜索、任务管理），LLM 自行分流：
-    简单问题 → 直接调用工具或 spawn 一个 Specialist
-    复杂任务 → create_background_task 后台执行
+    Triage owns additional tools for search and task management. The LLM routes:
+    simple requests -> invoke a tool directly or spawn a Specialist
+    complex requests -> create_background_task for background execution
     """
     model = _build_llm(gateway)
     subagents = subagents or _build_subagents_from_specialists()
     tools = extra_tools or _build_external_tools()
-    # triage 面向单轮交互，限流较紧
+        # Triage handles short interactions, so its limits are tighter.
     mw = middleware if middleware is not None else _build_middleware(model_run_limit=15)
 
     agent = create_deep_agent(
@@ -172,9 +174,10 @@ async def create_executor_agent(
     *,
     is_background: bool = False,
 ):
-    """创建 Executor DeepAgent — 后台任务执行。
+    """Create the Executor DeepAgent for background task execution.
 
-    Executor 工具精简（仅 task + request_approval），专注编排而非执行。
+    Executor has a minimal toolset (task and request_approval) and focuses on
+    orchestration rather than direct execution.
     """
     model = _build_llm(gateway)
     subagents = subagents or _build_subagents_from_specialists()
@@ -185,7 +188,7 @@ async def create_executor_agent(
         if name in TOOL_REGISTRY:
             executor_tools.append(TOOL_REGISTRY[name])
 
-    # executor 面向长任务编排，限流宽松；后台运行时进一步放宽
+        # Executor orchestrates long tasks, so its limits are looser and are relaxed further at runtime.
     _run_limit = 200 if is_background else 15
     mw = middleware if middleware is not None else _build_middleware(model_run_limit=_run_limit)
 

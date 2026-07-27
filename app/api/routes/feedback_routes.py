@@ -1,4 +1,4 @@
-"""用户对 Agent 回答的反馈接口。"""
+"""Endpoint for user feedback on Agent responses."""
 
 from fastapi import APIRouter, Request
 from starlette.concurrency import run_in_threadpool

@@ -1,13 +1,13 @@
-"""SemanticMemoryStore — 跨会话语义长期记忆。
+"""SemanticMemoryStore for cross-session semantic long-term memory.
 
-基于向量相似度的记忆检索：
-- 每轮对话后自动将 QA 对向量化存储
-- 新会话时检索 TOP-K 相关历史记忆
-- 检索结果注入 Agent 上下文，让 LLM "记住" 用户偏好和历史决策
+Vector-similarity memory retrieval:
+- Automatically vectorize and store QA pairs after each conversation turn.
+- Retrieve the TOP-K relevant historical memories for new sessions.
+- Inject results into Agent context so the LLM can retain user preferences and past decisions.
 
-后端支持：
-- 内存模式（默认，无外部依赖）
-- LangGraph PostgreSQL Store（生产模式，服务重启后可恢复）
+Supported backends:
+- In-memory mode (default, no external dependencies).
+- LangGraph PostgreSQL Store (production mode, survives service restarts).
 """
 
 from __future__ import annotations
@@ -26,9 +26,9 @@ _MAX_MEMORIES_PER_USER = 200
 
 
 class SemanticMemoryStore:
-    """语义长期记忆存储。
+    """Semantic long-term memory store.
 
-    使用方式:
+    Usage:
         store = SemanticMemoryStore()
         await store.add(user_id="u1", question="...", answer="...")
         memories = await store.search(user_id="u1", query="...", top_k=5)
@@ -44,7 +44,7 @@ class SemanticMemoryStore:
         self._available = True
 
     def configure(self, store=None) -> None:
-        """注入 LangGraph Store；为空时使用进程内降级存储。"""
+        """Inject a LangGraph Store; use the in-process fallback when it is absent."""
         self._store = store
         self._backend = "pg" if store is not None else "memory"
 
@@ -53,7 +53,7 @@ class SemanticMemoryStore:
         return self._available
 
     async def add(self, user_id: str, question: str, answer: str):
-        """添加一条 QA 记忆。"""
+        """Add one QA memory."""
         if not user_id or not question or not answer:
             return
 
@@ -94,7 +94,7 @@ class SemanticMemoryStore:
         logger.debug(f"[SemanticMemory] 已存储: user={user_id}, total={len(self._memories[user_id])}")
 
     async def search(self, user_id: str, query: str, top_k: int = 0) -> list[dict]:
-        """检索与 query 最相关的历史记忆。
+        """Retrieve historical memories most relevant to query.
 
         Returns:
             [{"question": "...", "answer": "...", "score": 0.95}, ...]
@@ -181,7 +181,7 @@ class SemanticMemoryStore:
                 await self._store.adelete(_MEMORY_NAMESPACE + (user_id,), key)
 
     def build_context_injection(self, memories: list[dict]) -> str:
-        """将检索到的记忆构建为可注入上下文的文本。"""
+        """Build injectable context text from retrieved memories."""
         if not memories:
             return ""
         parts = ["## 历史相关对话（供参考）", ""]
@@ -191,10 +191,10 @@ class SemanticMemoryStore:
             parts.append("")
         return "\n".join(parts)
 
-    # ── 内部方法 ──────────────────────────────────
+    # Internal methods
 
     def _embed_text(self, text: str) -> list[float] | None:
-        """向量化文本。"""
+        """Vectorize text."""
         try:
             from app.modules.documents.embedding import embed_query
             return embed_query(text)
@@ -204,7 +204,7 @@ class SemanticMemoryStore:
 
     @staticmethod
     def _cosine_sim(a: list[float], b: list[float]) -> float:
-        """计算余弦相似度。"""
+        """Calculate cosine similarity."""
         if not a or not b or len(a) != len(b):
             return 0.0
         dot = sum(x * y for x, y in zip(a, b))

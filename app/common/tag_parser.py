@@ -5,7 +5,7 @@ RECOMMEND_PATTERN = re.compile(r"<recommend>(.*?)</recommend>", re.DOTALL)
 
 
 class StreamingTagParser:
-    """流式解析 <think> 和 <recommend> 标签，分离思考内容和最终回答。"""
+    """Parse streaming <think> and <recommend> tags, separating reasoning from the final answer."""
 
     def __init__(self):
         self.think_buffer = ""
@@ -15,8 +15,8 @@ class StreamingTagParser:
         self.recommend_json = ""
 
     def feed(self, text: str) -> list[tuple[str, str]]:
-        """喂入文本块，返回解析出的事件列表 [(type, content), ...]。
-        type 为 "thinking" 或 "text"。
+        """Consume a text chunk and return parsed events as [(type, content), ...].
+        type is either "thinking" or "text".
         """
         events: list[tuple[str, str]] = []
         self.think_buffer += text
@@ -51,7 +51,7 @@ class StreamingTagParser:
         return events
 
     def _emit_text(self, text: str) -> list[tuple[str, str]]:
-        """处理文本块，检查 recommend 标签边界。"""
+        """Process a text chunk and inspect recommend tag boundaries."""
         if self.recommend_buffer:
             self.recommend_buffer += text
             return []
@@ -69,7 +69,7 @@ class StreamingTagParser:
         return [("text", text)]
 
     def flush(self) -> list[tuple[str, str]]:
-        """刷新剩余 buffer，返回未处理的事件。"""
+        """Flush the remaining buffer and return unprocessed events."""
         events: list[tuple[str, str]] = []
 
         if self.recommend_buffer:
@@ -87,7 +87,7 @@ class StreamingTagParser:
         return events
 
     def finalize(self) -> str:
-        """后处理 full_text，移除残留的 recommend 标签，提取 recommend_json。"""
+        """Post-process full_text, removing residual recommend tags and extracting recommend_json."""
         if not self.recommend_json:
             m = RECOMMEND_PATTERN.search(self.full_text)
             if m:

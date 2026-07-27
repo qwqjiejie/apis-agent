@@ -1,4 +1,4 @@
-"""Agent API 跨路由共享的请求模型。"""
+"""Request models shared across Agent API routes."""
 
 from typing import Literal
 

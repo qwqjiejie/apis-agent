@@ -1,13 +1,13 @@
-"""Markdown frontmatter 解析工具。"""
+"""Markdown frontmatter parsing utilities."""
 
 import re
 from pathlib import Path
 
 
 def parse_frontmatter(filepath: Path) -> dict:
-    """解析 SKILL.md / AGENT.md 的 YAML frontmatter。
+    """Parse YAML frontmatter from SKILL.md or AGENT.md.
 
-    返回 {name, description, body, ...}。
+    Return {name, description, body, ...}.
     """
     try:
         content = filepath.read_text(encoding="utf-8")

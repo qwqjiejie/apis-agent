@@ -1,4 +1,4 @@
-"""Agent 产物下载、停止和 Shell 确认接口。"""
+"""Endpoints for Agent artifact downloads, stop requests, and shell confirmation."""
 
 from io import BytesIO
 from pathlib import Path

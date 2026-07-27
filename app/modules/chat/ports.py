@@ -1,4 +1,4 @@
-"""对话模块对持久化能力的公共端口。"""
+"""Public persistence ports for the chat module."""
 
 from abc import ABC, abstractmethod
 

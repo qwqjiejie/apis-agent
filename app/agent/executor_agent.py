@@ -1,7 +1,8 @@
-"""ExecutorAgent — 后台任务执行引擎。
+"""ExecutorAgent background task execution engine.
 
-基于 deepagents.create_deep_agent，内置 task 工具（原生 SubAgent spawn）。
-在 TaskExecutor 的后台 asyncio.Task 中运行，不继承 BaseAgent。
+Built with deepagents.create_deep_agent and its built-in task tool for native
+SubAgent spawning. Runs in TaskExecutor's background asyncio.Task and does not
+inherit from BaseAgent.
 """
 
 import asyncio
@@ -18,13 +19,13 @@ logger = logging.getLogger("apis")
 
 
 class ExecutorAgent:
-    """后台任务执行 Agent。
+    """Agent for background task execution.
 
-    不继承 BaseAgent（不在 HTTP 请求上下文中运行），
-    在 TaskExecutor 的后台 asyncio.Task 中自治执行。
+    It does not inherit from BaseAgent because it runs outside the HTTP request
+    context. It operates autonomously inside TaskExecutor's background asyncio.Task.
 
-    与 TriageAgent 使用同一套 create_agent 工厂，
-    差异仅在于 system_prompt（引导逐步执行）和 tools（精简）。
+    It uses the same create_agent factory as TriageAgent and differs only in its
+    system_prompt (which guides step-by-step execution) and reduced toolset.
     """
 
     def __init__(
@@ -52,7 +53,7 @@ class ExecutorAgent:
             yield event
 
     async def resume(self, resume_data: dict):
-        """使用 LangGraph Command 恢复同一 task_id 对应的 checkpoint。"""
+        """Resume the checkpoint for the same task_id with a LangGraph Command."""
         command = _build_resume_command(resume_data)
         async for event in self._stream(command):
             yield event
@@ -76,8 +77,8 @@ class ExecutorAgent:
             if executor_agent is None:
                 raise RuntimeError("executor_agent 未初始化（lifespan 尚未完成依赖装配）")
 
-            # 后台任务用独立 thread_id（=task_id），与 /chat 会话历史隔离；
-            # checkpointer 会为其维护独立历史，支持中断恢复
+        # Background tasks use an independent thread_id (=task_id), isolated from
+        # /chat history; the checkpointer keeps separate history for interrupt recovery.
             config = {
                 "recursion_limit": 200,
                 "configurable": {"thread_id": self.snapshot.task_id},

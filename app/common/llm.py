@@ -8,7 +8,7 @@ logger = logging.getLogger("apis")
 
 
 class ChatOpenAIWithReasoning(ChatOpenAI):
-    """保留 reasoning_content，用于 DeepSeek 等推理模型。"""
+    """Preserve reasoning_content for reasoning models such as DeepSeek."""
 
     def _convert_chunk_to_generation_chunk(
         self,
@@ -40,7 +40,7 @@ def _create_raw_llm() -> ChatOpenAIWithReasoning:
 
 
 def build_llm(gateway=None):
-    """构建 LLM，应用运行期间使用组合根中已注册的模型网关。"""
+    """Build the LLM using the model gateway registered by the composition root."""
     if gateway is None:
         from app.bootstrap.container import get_application_container
 

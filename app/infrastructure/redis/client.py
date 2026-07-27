@@ -1,4 +1,4 @@
-"""Redis 连接、分布式锁与停止信号适配器。"""
+"""Redis connection, distributed lock, and stop-signal adapters."""
 
 import asyncio
 
@@ -16,7 +16,7 @@ LOCK_PREFIX = "agent:lock"
 
 
 def check_redis():
-    """启动时强制检查 Redis 连接，失败则抛出 InfrastructureError。"""
+    """Require a working Redis connection at startup or raise InfrastructureError."""
     import redis as sync_redis
 
     try:

@@ -1,4 +1,4 @@
-"""同步聊天与 SSE 事件流入口。"""
+"""Synchronous chat and SSE event-stream entrypoint."""
 
 import asyncio
 import json
@@ -34,12 +34,15 @@ def _check_query_length(query: str) -> None:
 
 @router.post("/chat")
 async def agent_chat(req: ChatRequest, request: Request):
+        # 1. Normalize legacy/current request fields and validate inputs before invoking the Agent.
     query = req.get_message()
     conversation_id = req.get_conversation_id()
     if not query:
         raise ValidationError("message 不能为空")
     _check_query_length(query)
 
+        # 2. Resolve dependencies from the application container. The server creates
+        # a thread_id for new sessions; follow-ups reuse conversation_id so the LangGraph checkpointer can restore history.
     user_id = get_current_user_id(request)
     runtime = request.app.state.container
     agent = runtime.agent
@@ -48,6 +51,8 @@ async def agent_chat(req: ChatRequest, request: Request):
     context_manager = runtime.context_manager
     thread_id = conversation_id or str(uuid.uuid4())
 
+        # 3. Validate ownership before continuing a session so a forged conversation_id cannot expose another user's context.
+        # Last-active timestamps only affect list ordering, so update failures must not block chat.
     if conversation_id:
         access = await inspect_session_access(request, conversation_id)
         if access.exists and not access.allowed:
@@ -57,12 +62,16 @@ async def agent_chat(req: ChatRequest, request: Request):
         except Exception:
             pass
 
+        # 4. Capability prefixes from the frontend are control data and are removed from the final question.
+        # Uploaded file IDs are appended so the Agent can later read content through file tools.
     _, clean_query = parse_capability_prefix(query)
     if req.fileIds:
         file_context = "\n".join(f"- fileId: {file_id}" for file_id in req.fileIds)
         clean_query = f"{clean_query}\n\n用户上传的文件:\n{file_context}"
 
     async def event_generator():
+        # 5. Retrieve the current user's long-term semantic memories and inject them as a system message.
+        # Memory is an enhancement; failures fall back to a conversation without memory.
         memory_context = ""
         try:
             memories = await semantic_memory.search(user_id, clean_query)
@@ -70,6 +79,8 @@ async def agent_chat(req: ChatRequest, request: Request):
         except Exception:
             pass
 
+        # 6. Return recent background-task results to the main conversation so follow-up questions need no manual paste.
+        # Limit this to five truncated results to bound context size.
         final_query = clean_query
         try:
             done_tasks = await task_executor.list_tasks_by_session(
@@ -89,10 +100,14 @@ async def agent_chat(req: ChatRequest, request: Request):
         except Exception:
             pass
 
+        # 7. Build this turn's Agent input with long-term memory before the user message.
+        # LangGraph restores conversation history from the checkpointer using the same thread_id.
         messages = [{"role": "user", "content": final_query}]
         if memory_context:
             messages.insert(0, {"role": "system", "content": memory_context})
 
+        # 8. Bind user and session identifiers to ContextVars for Agents, tools, and background tasks.
+        # Pass thread_id to LangGraph as the conversation checkpoint key.
         chat_context = ChatContext(user_id=user_id, session_id=thread_id)
         parent_context = context_manager.get()
         context_manager.set(chat_context)
@@ -100,6 +115,9 @@ async def agent_chat(req: ChatRequest, request: Request):
             "recursion_limit": 100,
             "configurable": chat_context.configurable(),
         }
+
+        # 9. Aggregate the complete answer and tool usage for persistence and online evaluation.
+        # A request-scoped queue forwards gateway status to SSE without cross-request leakage.
         full_answer = ""
         tools_used: set[str] = set()
         start_time = time.monotonic()
@@ -108,6 +126,8 @@ async def agent_chat(req: ChatRequest, request: Request):
         gateway_status_queue.set(status_queue)
 
         try:
+            # 10. Convert LangChain/LangGraph events to the frontend SSE contract:
+            # gateway status, tool lifecycle, model reasoning, and final text are sent separately.
             async for chunk in agent.astream_events(
                 {"messages": messages},
                 version="v2",
@@ -135,8 +155,12 @@ async def agent_chat(req: ChatRequest, request: Request):
                         full_answer += content
                         yield make_event("text", content=content)
 
+            # 11. Drain the queue once more after model streaming so final switch/recovery statuses are retained.
             for status_event in drain_gateway_status(status_queue):
                 yield make_event("status", **status_event)
+
+            # 12. Persist this turn and its tool trace for session lists, history, and auditing.
+            # Database failures do not prevent a successfully generated answer from reaching the client.
             try:
                 await run_in_threadpool(
                     chat_service.save_session,
@@ -148,6 +172,8 @@ async def agent_chat(req: ChatRequest, request: Request):
                 )
             except Exception:
                 pass
+
+            # 13. Store valid answers in long-term memory asynchronously so writes do not delay SSE completion.
             if full_answer.strip():
                 try:
                     asyncio.create_task(
@@ -155,6 +181,8 @@ async def agent_chat(req: ChatRequest, request: Request):
                     )
                 except Exception:
                     pass
+
+            # 14. Record completion, latency, and tool usage for online quality evaluation.
             _record_evaluation(
                 thread_id,
                 clean_query,
@@ -163,6 +191,8 @@ async def agent_chat(req: ChatRequest, request: Request):
                 start_time,
                 completed=True,
             )
+
+            # 15. Generate a title only for the first turn; follow-ups keep it stable.
             if not conversation_id and full_answer.strip():
                 try:
                     title = await chat_service.generate_title(clean_query, full_answer)
@@ -173,9 +203,13 @@ async def agent_chat(req: ChatRequest, request: Request):
                     )
                 except Exception:
                     pass
+
+            # 16. complete is the business event and [DONE] terminates the SSE stream; both are required.
             yield make_sse(json.dumps({"type": "complete"}, ensure_ascii=False))
             yield make_sse("[DONE]")
         except Exception as exc:
+            # 17. On pipeline errors, still complete the SSE protocol so the frontend can show the error and stop loading.
+            # Preserve gateway statuses and evaluation data already produced.
             logger.error(f"Agent 异常: {exc}", exc_info=True)
             for status_event in drain_gateway_status(status_queue):
                 yield make_event("status", **status_event)
@@ -191,6 +225,7 @@ async def agent_chat(req: ChatRequest, request: Request):
             yield make_sse(json.dumps({"type": "complete"}, ensure_ascii=False))
             yield make_sse("[DONE]")
         finally:
+            # 18. Restore the pre-/chat context to prevent leakage across concurrent or nested calls.
             context_manager.set(parent_context)
             gateway_status_queue.set(parent_status_queue)
 
@@ -206,6 +241,7 @@ def _record_evaluation(
     *,
     completed: bool,
 ) -> None:
+    # Online evaluation is side-channel observability; collection failures must never affect chat.
     try:
         online_eval.record(EvalRecord(
             session_id=session_id,

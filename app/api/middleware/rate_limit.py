@@ -14,10 +14,10 @@ EXEMPT_PATHS = ("/health", "/ping", "/metrics", "/docs", "/openapi.json", "/redo
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """滑动窗口限流中间件。
+    """Sliding-window rate-limiting middleware.
 
-    IP 级 + 会话级双维度限流，Redis sorted set 实现，
-    Redis 不可用时自动降级为进程内存计数。
+    Applies limits by both IP and session using Redis sorted sets, and falls back
+    to in-process counters when Redis is unavailable.
     """
 
     def __init__(self, app):
@@ -69,7 +69,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         return await call_next(request)
 
-    # ---- 核心算法 ----
+    # Core algorithm
 
     async def _check(self, key: str, limit: int) -> bool:
         if self._redis_available:

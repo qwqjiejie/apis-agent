@@ -1,4 +1,4 @@
-"""外部基础设施适配器共享的有限重试策略。"""
+"""Bounded retry policy shared by external infrastructure adapters."""
 
 from __future__ import annotations
 

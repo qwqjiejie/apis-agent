@@ -19,7 +19,7 @@ class TestCountTokens:
         assert n > 0
 
     def test_english_vs_chinese(self):
-        """中文每个字符约占 1-2 token，英文多字符组成 1 token"""
+        """Each Chinese character uses about 1-2 tokens; one English token spans multiple characters."""
         en = count_tokens("hello world this is a test")
         zh = count_tokens("你好世界这是一个测试")
         assert en > 0

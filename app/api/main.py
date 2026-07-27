@@ -94,7 +94,7 @@ async def lifespan(app: FastAPI):
     ):
         runtime_dir.mkdir(parents=True, exist_ok=True)
 
-    # ── 1. 模型网关 ────────────────────────────────
+    # 1. Model gateway
     from app.gateway.model_gateway import ModelGateway
     from app.common.llm import _create_raw_llm
 
@@ -135,7 +135,7 @@ async def lifespan(app: FastAPI):
             logger.warning(f"[main] MinIO 不可用: {e}")
     container.minio_client = minio_client
 
-    # ── 3. 文档基础设施 ────────────────────────────────
+    # 3. Document infrastructure
     from app.modules.documents.service import file_service
     from app.infrastructure.milvus.vector_store import vector_store
 
@@ -147,12 +147,12 @@ async def lifespan(app: FastAPI):
     container.vector_store = vector_store
     container.file_service = file_service
 
-    # ── 3. SubAgent 发现 ────────────────────────────
+    # 3. SubAgent discovery
     from app.agent.agent_factory import _build_subagents_from_specialists
     subagents = _build_subagents_from_specialists()
     container.specialist_subagents = subagents
 
-    # ── 4. 创建 Triage DeepAgent ────────────────────
+    # 4. Create the Triage DeepAgent
     from app.agent.agent_factory import create_triage_agent, create_executor_agent
     from app.prompt.triage_prompt import build_triage_prompt
     from app.prompt.executor_prompt import build_executor_prompt
@@ -163,7 +163,7 @@ async def lifespan(app: FastAPI):
     )
     logger.info("[main] Triage DeepAgent 创建完成 (subagents=%d)", len(subagents))
 
-    # ── 5. 创建 Executor DeepAgent ──────────────────
+    # 5. Create the Executor DeepAgent
     container.executor_agent = await create_executor_agent(
         system_prompt=build_executor_prompt(), gateway=gateway, subagents=subagents,
         checkpointer=container.checkpointer,
@@ -172,7 +172,7 @@ async def lifespan(app: FastAPI):
     )
     logger.info("[main] Executor DeepAgent 创建完成")
 
-    # ── 6. 任务运行时依赖 ────────────────────────────
+    # 6. Task runtime dependencies
     from app.modules.tasks.context import (
         MemoryTaskStore,
         PgTaskStore,
@@ -210,7 +210,7 @@ async def lifespan(app: FastAPI):
     container.semantic_memory = semantic_memory
     container.event_bus = event_bus
 
-    # 关键持久化失败通过 PG DeadLetter 重试；PG 不可用时队列自动退回内存。
+    # Retry critical persistence failures through PG DeadLetter; fall back to memory when PG is unavailable.
     async def _retry_snapshot(args):
         await task_repository.save(TaskSnapshot.from_dict(args["snapshot"]))
 
@@ -231,14 +231,14 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(skill_manager.initialize)
     container.skill_manager = skill_manager
 
-    # ── 8. Neo4j（可选）──────────────────────────────
+    # 8. Neo4j (optional)
     from app.infrastructure.neo4j.manager import neo4j_manager
     try:
         await neo4j_manager.initialize(s.neo4j_uri, s.neo4j_user, s.neo4j_password)
     except Exception as e:
         logger.warning(f"Neo4j 初始化跳过: {e}")
 
-    # ── 9. 事件总线 ─────────────────────────────────
+    # 9. Event bus
     from app.infrastructure.redis.client import get_redis
     try:
         redis_client = await get_redis()
@@ -247,31 +247,31 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"[main] Redis 不可用，EventBus 降级为纯内存模式: {e}")
 
-    # ── 10. 死信扫描 ────────────────────────────────
+    # 10. Dead-letter scanning
     await dead_letter_queue.start_scanner(120.0)
 
-    # ── 11. 工具热加载 ──────────────────────────────
+    # 11. Tool hot reload
     from app.harness.tool_hot_reloader import ToolHotReloader
     tools_dir = Path(__file__).resolve().parent.parent / "tool"
     hot_reloader = ToolHotReloader(tools_dir, on_reload=lambda: _rebuild_agents(app))
     await hot_reloader.start()
     container.tool_hot_reloader = hot_reloader
 
-    # ── 12. SubAgent 热加载 ──────────────────────────
+    # 12. SubAgent hot reload
     from app.harness.subagent_hot_reloader import SubAgentHotReloader
     specialists_dir = Path(__file__).resolve().parent.parent / "subagents"
     sa_reloader = SubAgentHotReloader(specialists_dir, on_reload=lambda: _rebuild_agents(app))
     await sa_reloader.start()
     container.subagent_hot_reloader = sa_reloader
 
-    # ── 13. 恢复后台任务 ────────────────────────────
+    # 13. Restore background tasks
     await task_executor.recover_tasks()
 
     logger.info("[main] 启动完成")
 
     yield
 
-    # ── 优雅关闭 ────────────────────────────────────
+    # Graceful shutdown
     await task_executor.shutdown()
     await hot_reloader.stop()
     await sa_reloader.stop()

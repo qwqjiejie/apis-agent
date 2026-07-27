@@ -1,4 +1,4 @@
-"""PostgreSQL 业务数据库连接与同步会话生命周期。"""
+"""PostgreSQL application database connection and synchronous session lifecycle."""
 
 from contextlib import contextmanager
 from typing import Iterator
@@ -42,7 +42,7 @@ def get_engine():
 
 
 def check_db():
-    """启动时强制检查 PostgreSQL 连接，失败则抛出 DatabaseError。"""
+    """Require a working PostgreSQL connection at startup or raise DatabaseError."""
     try:
         with session_scope() as session:
             session.execute(text("SELECT 1"))
@@ -61,7 +61,7 @@ def new_session() -> Session:
 
 @contextmanager
 def session_scope() -> Iterator[Session]:
-    """提供单次用例级事务，保证提交、回滚和连接归还。"""
+    """Provide one use-case transaction with commit, rollback, and connection return."""
     session = new_session()
     try:
         yield session
@@ -74,7 +74,7 @@ def session_scope() -> Iterator[Session]:
 
 
 def dispose_database() -> None:
-    """关闭连接池；仅由应用生命周期结束阶段调用。"""
+    """Close the connection pool; called only at the end of the application lifespan."""
     global _engine, _SessionLocal
     if _engine is not None:
         _engine.dispose()

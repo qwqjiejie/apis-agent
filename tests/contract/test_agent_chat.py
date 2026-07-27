@@ -43,7 +43,7 @@ class FakeStreamingAgent:
 
 
 class RecordingChatModel(FakeListChatModel):
-    """记录每次模型调用真正收到的 LangGraph 消息。"""
+    """Record the LangGraph messages actually received by each model call."""
 
     received_messages: ClassVar[list[list[tuple[str, str]]]] = []
 

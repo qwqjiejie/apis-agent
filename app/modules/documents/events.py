@@ -5,10 +5,10 @@ logger = logging.getLogger("apis")
 
 
 class DocumentEventBus:
-    """文档处理进度 SSE 推送。
+    """SSE publisher for document processing progress.
 
-    每个 file_id 对应一个 asyncio.Queue，处理管线各阶段向队列推送事件。
-    前端通过 /file/progress SSE 端点订阅。
+    Each file_id maps to an asyncio.Queue. Pipeline stages publish events to the
+    queue, and the frontend subscribes through the /file/progress SSE endpoint.
     """
 
     def __init__(self):
@@ -24,7 +24,7 @@ class DocumentEventBus:
 
     async def publish(self, file_id: str, status: str, message: str = "",
                       progress: int = 0, **extra):
-        """向订阅者推送进度事件。"""
+        """Publish a progress event to subscribers."""
         q = self._subscribers.get(file_id)
         if q is None:
             return

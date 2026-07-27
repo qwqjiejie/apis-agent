@@ -42,7 +42,7 @@ class HealthRecord:
 
 
 class ModelRole(Enum):
-    """模型角色枚举，用于网关按角色路由。"""
+    """Model role enumeration used by the gateway for role-based routing."""
     CHAT = "chat"
     FALLBACK_CHAT = "fallback_chat"
     VISION = "vision"

@@ -24,7 +24,7 @@ class VectorStore:
         self._connect_error: str | None = None
 
     def connect(self) -> bool:
-        """显式连接 Milvus；对象构造和模块导入阶段不访问外部服务。"""
+        """Connect to Milvus explicitly; construction and import do not access external services."""
         if self._ready:
             return True
         if not get_settings().milvus_host:
@@ -64,7 +64,7 @@ class VectorStore:
         return HealthCheckResult("Milvus", False, self._connect_error or "unavailable")
 
     def check_milvus(self):
-        """启动时强制检查 Milvus 连接，失败则抛出 MilvusError。"""
+        """Require a working Milvus connection at startup or raise MilvusError."""
         if not get_settings().milvus_host:
             return
         if not self.connect():

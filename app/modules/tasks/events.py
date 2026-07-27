@@ -1,10 +1,11 @@
-"""任务事件总线。任务状态变更时的异步通知机制。
+"""Task event bus for asynchronous task-state change notifications.
 
-Redis Pub/Sub 作为跨进程传输层，本地 handler 作为进程内快速通道。
-Redis 不可用时降级为纯内存模式（单进程内可用）。
+Redis Pub/Sub is the cross-process transport, while local handlers provide a fast
+in-process path. When Redis is unavailable, the bus falls back to in-memory mode
+and remains available within one process.
 
-事件类型约定：
-    task.{status} — 任务状态变更 (created/executing/completed/failed/cancelled/interrupted/resumed)
+Event type convention:
+    task.{status} - task state change (created/executing/completed/failed/cancelled/interrupted/resumed)
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ Handler = Callable[[dict[str, Any]], Any]
 
 
 class EventBus:
-    """轻量事件总线。"""
+    """Lightweight event bus."""
 
     def __init__(self, redis_client=None):
         self._redis = redis_client
@@ -28,16 +29,16 @@ class EventBus:
         self._redis_available = redis_client is not None
 
     def set_redis(self, redis_client):
-        """注入 Redis 客户端，启用跨进程 Pub/Sub。
+        """Inject a Redis client to enable cross-process Pub/Sub.
 
-        lifespan 中调用，让当前应用实例在 Redis 可用时从纯内存模式
-        升级为跨进程广播模式。
+        Called during lifespan to upgrade this application instance from in-memory
+        mode to cross-process broadcasting when Redis is available.
         """
         self._redis = redis_client
         self._redis_available = redis_client is not None
 
     def subscribe(self, event_type: str, handler: Handler):
-        """注册事件处理器。返回取消订阅函数。"""
+        """Register an event handler and return an unsubscribe function."""
         self._handlers.setdefault(event_type, []).append(handler)
 
         def unsubscribe():
@@ -48,7 +49,7 @@ class EventBus:
         return unsubscribe
 
     async def publish(self, event_type: str, data: dict[str, Any]):
-        """发布事件到所有订阅者。"""
+        """Publish an event to all subscribers."""
         payload = {"type": event_type, "data": data}
 
         handlers = self._handlers.get(event_type, [])

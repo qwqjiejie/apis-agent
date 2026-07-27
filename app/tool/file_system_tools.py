@@ -21,11 +21,11 @@ def _safe_path(path: str) -> str:
 @register_tool
 @tool
 def read_file(path: str, offset: int = 0, limit: int = 500) -> str:
-    """读取文件内容，可指定起始行和行数。
+    """Read file content with an optional starting line and line count.
 
-    path: 相对于项目根目录的文件路径
-    offset: 起始行号（0-based）
-    limit: 读取行数上限，默认 500
+    path: File path relative to the project root.
+    offset: Zero-based starting line number.
+    limit: Maximum number of lines to read; defaults to 500.
     """
     try:
         full = _safe_path(path)
@@ -44,10 +44,10 @@ def read_file(path: str, offset: int = 0, limit: int = 500) -> str:
 @register_tool
 @tool
 def write_file(path: str, content: str) -> str:
-    """写入内容到文件（覆盖模式）。
+    """Write content to a file, replacing existing content.
 
-    path: 相对于项目根目录的文件路径
-    content: 要写入的内容
+    path: File path relative to the project root.
+    content: Content to write.
     """
     try:
         full = _safe_path(path)
@@ -64,11 +64,11 @@ def write_file(path: str, content: str) -> str:
 @register_tool
 @tool
 def edit_file(path: str, old_string: str, new_string: str) -> str:
-    """在文件中替换文本（替换首次出现）。old_string 和 new_string 必须不同。
+    """Replace the first text occurrence in a file; old_string and new_string must differ.
 
-    path: 相对于项目根目录的文件路径
-    old_string: 要替换的旧文本
-    new_string: 替换后的新文本
+    path: File path relative to the project root.
+    old_string: Existing text to replace.
+    new_string: Replacement text.
     """
     try:
         full = _safe_path(path)
@@ -91,9 +91,9 @@ def edit_file(path: str, old_string: str, new_string: str) -> str:
 @register_tool
 @tool
 def list_files(path: str = ".") -> str:
-    """列出目录下的文件和子目录。
+    """List files and subdirectories in a directory.
 
-    path: 相对于项目根目录的路径，默认根目录
+    path: Path relative to the project root; defaults to the root.
     """
     try:
         full = _safe_path(path)
@@ -114,9 +114,9 @@ def list_files(path: str = ".") -> str:
 @register_tool
 @tool
 def glob_files(pattern: str) -> str:
-    """使用 glob 模式匹配文件。
+    """Match files with a glob pattern.
 
-    pattern: glob 模式，如 "**/*.py" 或 "src/**/*.ts"
+    pattern: Glob pattern such as "**/*.py" or "src/**/*.ts".
     """
     try:
         full_pattern = os.path.join(PROJECT_ROOT, pattern)

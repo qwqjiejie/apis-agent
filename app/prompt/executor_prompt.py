@@ -1,10 +1,10 @@
-"""Executor DeepAgent 的 system prompt。
+"""System prompt for the Executor DeepAgent.
 
-与 Triage 的分工：
-- Triage（第一层）：判断任务复杂度 → 简单直接处理 / 复杂创建后台任务
-- Executor（第二层）：收到复杂任务目标 → 制定计划 → 逐步委托 → 按需审批 → 汇报
+Division of responsibilities with Triage:
+- Triage (layer one): assess complexity -> handle simple tasks directly / create background tasks for complex work.
+- Executor (layer two): receive a complex goal -> plan -> delegate step by step -> request approval as needed -> report.
 
-Triage 和 Executor 使用同一个 create_agent 工厂，仅参数不同。
+Triage and Executor use the same create_agent factory with different parameters.
 """
 
 

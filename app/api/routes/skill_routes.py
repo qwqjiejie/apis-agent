@@ -1,4 +1,4 @@
-"""Skills 管理 API — 列表 / 上传 / 启用禁用 / 删除。"""
+"""Skills management API for listing, uploading, toggling, and deleting Skills."""
 
 from fastapi import APIRouter, Request, UploadFile
 from pydantic import BaseModel

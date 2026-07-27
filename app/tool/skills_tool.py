@@ -1,4 +1,4 @@
-"""SkillsTool — 从 SkillManager 动态加载 enabled skills。"""
+"""SkillsTool dynamically loads enabled Skills from SkillManager."""
 
 import logging
 
@@ -6,9 +6,9 @@ logger = logging.getLogger("apis")
 
 
 def load_skills() -> list:
-    """从 SkillManager 加载所有 enabled skills，构建工具列表。
+    """Load all enabled Skills from SkillManager and build the tool list.
 
-    DB 不可用时自动回退到文件系统扫描。
+    Fall back automatically to filesystem scanning when the database is unavailable.
     """
     from app.bootstrap.container import get_application_container
     from app.utils.frontmatter_utils import parse_frontmatter
@@ -30,7 +30,7 @@ def load_skills() -> list:
         description = spec.get("description", f"技能: {name}")
         body = spec.get("body", "")
 
-        # 构建 LangChain 工具
+        # Build the LangChain tool.
         from langchain_core.tools import StructuredTool
 
         safe_name = name.replace("-", "_").replace(" ", "_")

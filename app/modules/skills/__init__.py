@@ -1,1 +1,1 @@
-"""运行时 Skill 的发现、管理与加载能力。"""
+"""Runtime Skill discovery, management, and loading capabilities."""

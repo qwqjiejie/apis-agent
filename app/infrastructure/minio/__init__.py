@@ -1,1 +1,1 @@
-"""MinIO 对象存储适配器。"""
+"""MinIO object storage adapter."""

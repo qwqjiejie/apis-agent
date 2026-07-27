@@ -1,1 +1,1 @@
-"""Neo4j 图存储适配器。"""
+"""Neo4j graph store adapter."""

@@ -1,4 +1,4 @@
-"""模型网关状态和热切换管理接口。"""
+"""Management endpoints for model gateway status and hot switching."""
 
 from fastapi import APIRouter, Request
 

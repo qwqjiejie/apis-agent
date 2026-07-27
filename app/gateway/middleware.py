@@ -1,9 +1,10 @@
-"""GatewayMiddleware — 健康感知模型路由。
+"""GatewayMiddleware for health-aware model routing.
 
-每次模型调用时从 ModelGateway 获取健康排序的模型链，
-跳过已熔断的模型，逐个尝试直到成功，记录延迟和成败。
+For each model call, obtain a health-ordered model chain from ModelGateway, skip
+models with open circuits, and try each model until one succeeds while recording
+latency and outcomes.
 
-用于替换原来的 GatewayLLM 包装器，在 Agent 管线层工作。
+This replaces the former GatewayLLM wrapper and operates at the Agent pipeline layer.
 """
 
 from __future__ import annotations
@@ -27,12 +28,12 @@ logger = logging.getLogger("apis")
 
 
 class GatewayModelWrapper(BaseChatModel):
-    """网关模型包装器 — 在 LLM 调用前后执行熔断检查和健康上报。
+    """Gateway model wrapper that checks circuits and reports health around LLM calls.
 
-    与旧 GatewayLLM 的区别：
-    - 不再硬编码到单个模型，而是每次调用时从 Gateway 动态获取模型链
-    - 自动跳过已熔断的模型
-    - 通过 current_handler contextvar 推送降级/恢复状态事件
+    Differences from the former GatewayLLM:
+    - Dynamically obtains the model chain from Gateway for each call instead of binding one model.
+    - Automatically skips models with open circuits.
+    - Publishes fallback/recovery status events through the current_handler context variable.
     """
 
     _gateway: Any = PrivateAttr()
@@ -80,7 +81,7 @@ class GatewayModelWrapper(BaseChatModel):
         return "gateway-wrapper"
 
     def _build_model_chain(self) -> list[tuple[str, Any]]:
-        """从网关获取当前可用的模型链。"""
+        """Return the currently available model chain from the gateway."""
         return self._gateway.get_model_chain(self._role)
 
     def _select_model(self) -> tuple[str, Any]:
@@ -106,7 +107,7 @@ class GatewayModelWrapper(BaseChatModel):
         for index, (name, model) in enumerate(chain):
             try:
                 start = time.monotonic()
-                # 执行熔断前检查
+                # Run the pre-call circuit-breaker check.
                 if not await self._gateway.before_request(name):
                     logger.warning(f"[Gateway] {name} 已熔断，跳过")
                     if index + 1 < len(chain):

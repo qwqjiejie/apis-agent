@@ -1,4 +1,5 @@
-"""文档上传、处理、索引和进度事件模块。
+"""Document upload, processing, indexing, and progress event modules.
 
-使用具体子模块导入，避免仅使用状态模型时加载文件处理基础设施。
+Import specific submodules to avoid loading file-processing infrastructure when
+only status models are needed.
 """

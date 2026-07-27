@@ -1,4 +1,4 @@
-"""运行时 Skills 的发现、持久化状态和安全上传。"""
+"""Runtime Skill discovery, persistent state, and secure uploads."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ _SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 
 
 class SkillManager:
-    """内置 Skill 只读，上传 Skill 写入可配置运行数据目录。"""
+    """Built-in Skills are read-only; uploaded Skills use a configurable runtime data directory."""
 
     def __init__(
         self,
@@ -42,7 +42,7 @@ class SkillManager:
         return self._managed_dir
 
     def initialize(self) -> bool:
-        """验证迁移后的表并同步文件系统；失败时降级为只读扫描。"""
+        """Validate the migrated table and sync the filesystem, falling back to read-only scanning."""
         self._managed_dir.mkdir(parents=True, exist_ok=True)
         try:
             with session_scope() as db:
@@ -185,7 +185,7 @@ class SkillManager:
             return (result.rowcount or 0) > 0
 
     def delete_skill(self, name: str) -> bool:
-        """仅删除运行数据目录中的 Skill，内置 Skill 不允许物理删除。"""
+        """Delete only Skills in the runtime data directory; built-in Skills cannot be removed physically."""
         if not self._db_available:
             return False
         with session_scope() as db:

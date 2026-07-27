@@ -1,1 +1,1 @@
-"""外部系统适配器与连接生命周期。"""
+"""External system adapters and connection lifecycles."""

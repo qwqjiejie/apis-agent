@@ -1,6 +1,6 @@
-"""任务管理工具 — task / create_background_task / get_task_status。
+"""Task management tools: task, create_background_task, and get_task_status.
 
-这些工具让 LLM 能够委托 Specialist 和执行后台任务。
+These tools allow the LLM to delegate to Specialists and run background tasks.
 """
 
 import logging
@@ -15,14 +15,14 @@ logger = logging.getLogger("apis")
 @register_tool
 @tool
 async def create_background_task(goal: str, plan: str = "") -> str:
-    """将复杂任务转为后台异步执行。
+    """Move a complex task to asynchronous background execution.
 
-    适用于需要多个 Specialist 协作、涉及审批、需要长周期执行的任务。
-    任务创建后立即返回任务编号，用户可随时查询进度。
+    Use for long-running tasks that need multiple Specialists or approval. Return
+    the task ID immediately so the user can query progress at any time.
 
     Args:
-        goal: 任务目标（一句话描述）
-        plan: 简要执行计划（可选）
+        goal: Task goal in one sentence.
+        plan: Optional brief execution plan.
     """
     runtime = get_application_container()
     task_executor = runtime.task_executor
@@ -32,7 +32,7 @@ async def create_background_task(goal: str, plan: str = "") -> str:
     if plan:
         query = f"{goal}\n\n执行计划: {plan}"
 
-    # 提交后台任务
+    # Submit the background task.
     context = context_manager.get()
     conv = context.session_id or "bg"
 
@@ -59,10 +59,10 @@ async def create_background_task(goal: str, plan: str = "") -> str:
 @register_tool
 @tool
 async def get_task_status(task_id: str = "") -> str:
-    """查询后台任务状态、进度和结果。
+    """Query background task status, progress, and results.
 
     Args:
-        task_id: 任务编号。不传则列出当前会话所有任务概览。
+        task_id: Task ID; omit it to list summaries for all tasks in the current session.
     """
     runtime = get_application_container()
     task_executor = runtime.task_executor

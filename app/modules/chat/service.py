@@ -1,4 +1,4 @@
-"""对话持久化和标题生成用例。"""
+"""Conversation persistence and title generation use cases."""
 
 from app.common.llm import _create_raw_llm
 from app.modules.chat.sessions import store

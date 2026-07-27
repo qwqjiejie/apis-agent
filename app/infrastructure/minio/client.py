@@ -1,4 +1,4 @@
-"""MinIO 客户端工厂、超时和健康检查。"""
+"""MinIO client factory, timeouts, and health checks."""
 
 from __future__ import annotations
 

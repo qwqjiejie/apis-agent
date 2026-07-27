@@ -1,15 +1,15 @@
-"""身份认证 — 匿名用户识别 + JWT 签发/校验。
+"""Authentication with anonymous identity and JWT issuance/validation.
 
-设计原则（对标豆包）：
-- 无需登录即可使用：匿名用户通过 X-Anonymous-Id 请求头标识
-- 匿名 ID 由前端生成（UUID），存储在 localStorage，跨标签页共享
-- 注册/登录后签发 JWT，前端替换 X-Anonymous-Id 为 Authorization: Bearer <token>
-- 登录时自动将匿名 session 迁移到账号下
+Design principles:
+- Login is optional; anonymous users are identified by the X-Anonymous-Id header.
+- The frontend generates the anonymous UUID, stores it in localStorage, and shares it across tabs.
+- Registration/login issues a JWT, after which the frontend uses Authorization: Bearer <token>.
+- Login automatically migrates anonymous sessions to the account.
 
-使用方式:
+Usage:
     from app.modules.identity.auth import get_current_user_id
 
-    # 在路由中获取当前用户ID（匿名UUID或登录用户ID）
+    # Get the current user ID in a route (anonymous UUID or authenticated user ID).
     user_id = get_current_user_id(request)
 """
 
@@ -28,7 +28,7 @@ from app.config.settings import get_settings
 
 logger = logging.getLogger("apis")
 
-# 简单 JWT 实现（不引入第三方库，避免额外依赖）
+# Minimal JWT implementation without an additional third-party dependency
 _JWT_SECRET = get_settings().jwt_secret or os.environ.get("JWT_SECRET", "")
 if not _JWT_SECRET:
     _JWT_SECRET = uuid.uuid4().hex
@@ -50,7 +50,7 @@ def _base64url_decode(s: str) -> bytes:
 
 
 def generate_token(user_id: str, username: str = "") -> str:
-    """签发 JWT。"""
+    """Issue a JWT."""
     import json
     header = _base64url_encode(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     payload = _base64url_encode(json.dumps({
@@ -70,7 +70,7 @@ def generate_token(user_id: str, username: str = "") -> str:
 
 
 def verify_token(token: str) -> dict | None:
-    """校验 JWT，返回 payload 或 None。"""
+    """Validate a JWT and return its payload or None."""
     try:
         import json
         parts = token.split(".")
@@ -96,12 +96,12 @@ def verify_token(token: str) -> dict | None:
 
 
 def get_current_user_id(request: Request) -> str:
-    """从请求中提取当前用户 ID。
+    """Extract the current user ID from the request.
 
-    优先级：
-    1. Authorization: Bearer <token> → 解析 JWT 获取 user_id
-    2. X-Anonymous-Id: <uuid> → 匿名用户 ID
-    3. 无任何标识 → 自动生成匿名 ID 并返回
+    Priority:
+    1. Authorization: Bearer <token> -> parse the JWT for user_id.
+    2. X-Anonymous-Id: <uuid> -> anonymous user ID.
+    3. No identity -> generate and return a temporary anonymous ID.
     """
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
@@ -114,12 +114,12 @@ def get_current_user_id(request: Request) -> str:
     if anonymous_id:
         return f"anon_{anonymous_id}"
 
-    # 无任何标识，生成临时匿名 ID
+    # Generate a temporary anonymous ID when no identity is provided.
     return f"anon_{uuid.uuid4().hex}"
 
 
 def hash_password(password: str) -> str:
-    """SHA-256 哈希密码（生产环境应使用 Argon2id）。"""
+    """Hash a password with SHA-256; production environments should use Argon2id."""
     salt = _JWT_SECRET[:16]
     return hashlib.sha256(f"{salt}:{password}".encode()).hexdigest()
 

@@ -1,4 +1,4 @@
-"""后台任务查询、流式状态、取消和恢复接口。"""
+"""Endpoints for background task queries, status streaming, cancellation, and resume."""
 
 import json
 
@@ -91,7 +91,7 @@ async def task_cancel(req: TaskQueryRequest, request: Request):
 
 @router.post("/task/resume")
 async def task_resume(req: TaskResumeRequest, request: Request):
-    """恢复挂起的后台任务（HITL 审批完成后调用）。"""
+    """Resume a suspended background task after HITL approval."""
     resumed = await request.app.state.container.task_executor.resume(
         req.taskId,
         {"action": req.action, "comment": req.comment},

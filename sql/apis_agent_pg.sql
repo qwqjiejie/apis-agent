@@ -1,16 +1,16 @@
 -- =============================================================
 -- apis-agent PostgreSQL Schema
--- 数据库: apis_agent
+-- Database: apis_agent
 -- =============================================================
 
--- LangGraph 表由框架自动创建，执行以下命令即可：
---   await checkpointer.setup()  → 创建 langgraph_checkpoints 等表
---   await store.setup()         → 创建 langgraph_store 等表
+-- LangGraph tables are created automatically by the framework using:
+--   await checkpointer.setup()  -> creates langgraph_checkpoints and related tables
+--   await store.setup()         -> creates langgraph_store and related tables
 
 -- =============================================================
--- 1. 会话消息表
---    完整对话历史由 LangGraph checkpointer 管理
---    此表用于快速列表/搜索/导出
+-- 1. Session message table
+--    Complete conversation history is managed by the LangGraph checkpointer.
+--    This table supports fast listing, searching, and exporting.
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_session (
     id              BIGSERIAL PRIMARY KEY,
@@ -33,13 +33,13 @@ CREATE INDEX idx_session_session_id ON agentx_session(session_id);
 CREATE INDEX idx_session_user_id ON agentx_session(user_id);
 CREATE INDEX idx_session_created_at ON agentx_session(created_at DESC);
 
-COMMENT ON TABLE agentx_session IS '会话消息表。完整对话历史由 LangGraph checkpointer 管理';
-COMMENT ON COLUMN agentx_session.session_id IS '会话唯一标识，对应 LangGraph thread_id';
-COMMENT ON COLUMN agentx_session.user_id IS '用户 ID，多租户预留';
+COMMENT ON TABLE agentx_session IS 'Session message table. Complete history is managed by the LangGraph checkpointer';
+COMMENT ON COLUMN agentx_session.session_id IS 'Unique session identifier corresponding to the LangGraph thread_id';
+COMMENT ON COLUMN agentx_session.user_id IS 'User ID reserved for multi-tenant isolation';
 
 
 -- =============================================================
--- 2. 文件信息表
+-- 2. File metadata table
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_file (
     id              BIGSERIAL PRIMARY KEY,
@@ -65,11 +65,11 @@ CREATE INDEX idx_file_session_id ON agentx_file(session_id);
 CREATE INDEX idx_file_status ON agentx_file(status);
 CREATE INDEX idx_file_user_id ON agentx_file(user_id, created_at DESC);
 
-COMMENT ON TABLE agentx_file IS '文件元数据表';
+COMMENT ON TABLE agentx_file IS 'File metadata table';
 
 
 -- =============================================================
--- 3. PPT 实例表
+-- 3. Presentation instance table
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_ppt_inst (
     id              BIGSERIAL PRIMARY KEY,
@@ -94,11 +94,11 @@ CREATE UNIQUE INDEX uk_ppt_inst_id ON agentx_ppt_inst(inst_id);
 CREATE INDEX idx_ppt_session_id ON agentx_ppt_inst(session_id);
 CREATE INDEX idx_ppt_status ON agentx_ppt_inst(status);
 
-COMMENT ON TABLE agentx_ppt_inst IS 'PPT 生成实例表';
+COMMENT ON TABLE agentx_ppt_inst IS 'Presentation generation instance table';
 
 
 -- =============================================================
--- 4. PPT 模板表
+-- 4. Presentation template table
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_ppt_template (
     id              BIGSERIAL PRIMARY KEY,
@@ -115,11 +115,11 @@ CREATE TABLE IF NOT EXISTS agentx_ppt_template (
 
 CREATE UNIQUE INDEX uk_ppt_tpl_code ON agentx_ppt_template(template_code);
 
-COMMENT ON TABLE agentx_ppt_template IS 'PPT 模板表';
+COMMENT ON TABLE agentx_ppt_template IS 'Presentation template table';
 
 
 -- =============================================================
--- 5. Skills 技能注册表
+-- 5. Skills registry table
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_skill (
     id              BIGSERIAL PRIMARY KEY,
@@ -136,11 +136,11 @@ CREATE TABLE IF NOT EXISTS agentx_skill (
 
 CREATE UNIQUE INDEX uk_skill_name ON agentx_skill(name);
 
-COMMENT ON TABLE agentx_skill IS 'Skills 技能注册表';
+COMMENT ON TABLE agentx_skill IS 'Skills registry table';
 
 
 -- =============================================================
--- 6. 用户反馈表
+-- 6. User feedback table
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_feedback (
     id              BIGSERIAL PRIMARY KEY,
@@ -154,11 +154,11 @@ CREATE TABLE IF NOT EXISTS agentx_feedback (
 CREATE INDEX idx_feedback_session_id ON agentx_feedback(session_id);
 CREATE INDEX idx_feedback_user_id ON agentx_feedback(user_id, created_at DESC);
 
-COMMENT ON TABLE agentx_feedback IS '用户反馈表';
+COMMENT ON TABLE agentx_feedback IS 'User feedback table';
 
 
 -- =============================================================
--- 7. 用户表
+-- 7. User table
 -- =============================================================
 CREATE TABLE IF NOT EXISTS agentx_user (
     id              BIGSERIAL PRIMARY KEY,

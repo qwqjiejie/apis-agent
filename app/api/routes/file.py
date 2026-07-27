@@ -98,7 +98,7 @@ async def file_exists(req: FileDetailRequest, request: Request):
 
 @router.post("/progress")
 async def file_progress(req: FileDetailRequest, request: Request):
-    """SSE 流式推送文档处理进度。"""
+    """Stream document processing progress over SSE."""
 
     if not await run_in_threadpool(
         file_service.exists,

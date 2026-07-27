@@ -41,7 +41,7 @@ class FileService:
         self._upload_dir = get_settings().upload_path
 
     def configure(self, *, minio_client: Minio | None, db_available: bool = True):
-        """由应用生命周期注入已初始化的基础设施。"""
+        """Receive initialized infrastructure from the application lifespan."""
         self._db_ok = db_available
         self._minio = minio_client
         self._minio_initialized = True
@@ -92,7 +92,7 @@ class FileService:
         if file_size > get_settings().max_upload_size_mb * 1024 * 1024:
             raise FileTooLargeError(get_settings().max_upload_size_mb)
 
-        # SHA-256 去重检查
+        # SHA-256 deduplication check
         file_hash = compute_file_hash(content)
         file_id = str(uuid.uuid4())
         dup_result = await asyncio.to_thread(
@@ -107,7 +107,7 @@ class FileService:
 
         await event_bus.publish(file_id, DocumentStatus.UPLOADING.value, message="正在存储文件...", progress=10)
 
-        # 存储
+        # Storage
         minio_path = ""
         await event_bus.publish(file_id, DocumentStatus.STORING.value, message="存储中...", progress=20)
 
@@ -127,7 +127,7 @@ class FileService:
                 except S3Error as e:
                     logger.error(f"MinIO 上传失败: {e}")
 
-            # 文本解析（PDF 优先走 MinerU，否则用默认解析器）
+            # Text parsing: prefer MinerU for PDFs, otherwise use the default parser.
             await event_bus.publish(file_id, DocumentStatus.PARSING.value, message="正在解析文件内容...", progress=40)
             extracted_text = None
             if local_path:
@@ -138,7 +138,7 @@ class FileService:
                 if not extracted_text:
                     extracted_text = parse_file(local_path, original_name)
 
-            # 文本分块 + 向量化
+            # Text chunking and vectorization
             embed_flag = 0
             if extracted_text and embedding_available() and self._vector_store.ready:
                 await event_bus.publish(file_id, DocumentStatus.SPLITTING.value, message="正在文本分块...", progress=60)
@@ -219,7 +219,7 @@ class FileService:
         filename: str,
         user_id: str,
     ) -> dict | None:
-        """检查重复文件。返回非 None 表示已存在，跳过上传。"""
+        """Check for a duplicate; a non-None result means it exists and upload is skipped."""
         if not self._db_ok:
             return None
         try:
@@ -227,7 +227,7 @@ class FileService:
                 rows, _ = repo.paginate(1, 1000, AiFileInfo.user_id == user_id)
             for r in rows:
                 if r.file_name == filename:
-                    return {  # 同名文件当作替换处理 — 删除旧记录
+                    return {  # Treat a same-name file as a replacement and return the existing record.
                         "fileId": r.file_id,
                         "fileName": r.file_name,
                         "fileType": r.file_type,
@@ -251,7 +251,7 @@ class FileService:
         return self._vector_store.insert_chunks(file_id, chunks, vectors)
 
     async def _vectorize_async(self, file_id: str, text: str) -> int:
-        """异步向量化（在线程池中执行，避免阻塞事件循环）。"""
+        """Vectorize asynchronously in a thread pool to avoid blocking the event loop."""
         return await asyncio.to_thread(self._vectorize, file_id, text)
 
     def _remove_local(self, path: str):

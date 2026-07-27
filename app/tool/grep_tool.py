@@ -60,11 +60,11 @@ def _python_grep(pattern: str, path: str) -> str:
 @register_tool
 @tool
 def grep_tool(pattern: str, path: str = ".") -> str:
-    """在项目中搜索匹配正则表达式的内容。
+    """Search the project for content matching a regular expression.
 
-    pattern: 正则表达式，如 "def foo" 或 "import.*os"
-    path: 搜索路径（文件或目录），相对于项目根目录，默认 "."
-    优先使用 ripgrep (rg)，不可用时回退 Python 正则。
+    pattern: Regular expression such as "def foo" or "import.*os".
+    path: File or directory relative to the project root; defaults to ".".
+    Prefer ripgrep (rg) and fall back to Python regular expressions when unavailable.
     """
     logger.info(f"[grep] pattern={pattern[:100]} path={path}")
     result = _try_rg(pattern, path)

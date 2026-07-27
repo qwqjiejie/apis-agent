@@ -1,4 +1,4 @@
-"""PostgreSQL ORM 模型。"""
+"""PostgreSQL ORM models."""
 
 from app.infrastructure.postgres.models.file import AiFileInfo, FileInfoRepo
 from app.infrastructure.postgres.models.ppt import AiPptInst, PptInstRepo, PptStatus

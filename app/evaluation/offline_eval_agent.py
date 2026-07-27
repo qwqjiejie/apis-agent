@@ -1,16 +1,16 @@
 """
-Agent 离线评估 — 评估 Agent 工具使用和任务完成质量。
+Offline Agent evaluation for tool usage and task-completion quality.
 
-用法:
+Usage:
     python -m app.evaluation.offline_eval_agent [--dataset path/to/agent_datasets.json]
 
-依赖:
+Dependency:
     pip install deepeval
 
-指标:
-    GoalAccuracy — 任务目标达成度
-    ToolUse — 工具选择和使用正确性
-    ConversationCompleteness — 多轮对话完成度
+Metrics:
+    GoalAccuracy - task goal attainment
+    ToolUse - correctness of tool selection and usage
+    ConversationCompleteness - multi-turn conversation completion
 """
 import argparse
 import asyncio
@@ -80,7 +80,7 @@ def build_metrics():
 
 
 async def run_case(golden: dict, metrics: list) -> dict:
-    """执行单条 Agent 评估用例。"""
+    """Run one Agent evaluation case."""
     from deepeval.test_case import ConversationalTestCase, Turn
     from app.agent.agent_factory import create_triage_agent
     from app.common.streaming import extract_text_content

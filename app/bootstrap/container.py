@@ -1,8 +1,9 @@
-"""应用运行时容器。
+"""Application runtime container.
 
-容器由应用生命周期创建，是进程内运行时依赖的唯一所有者。模块级访问器仅用于
-尚未迁移到构造器注入的非 HTTP 调用链，新的 API 代码应优先从 ``request.app``
-读取容器。
+The application lifespan creates this container, which is the sole owner of
+in-process runtime dependencies. Module-level accessors are reserved for non-HTTP
+call paths not yet migrated to constructor injection. New API code should obtain
+the container from ``request.app``.
 """
 
 from __future__ import annotations

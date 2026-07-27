@@ -1,11 +1,11 @@
-"""tool_search — 延迟工具按需发现。
+"""tool_search for on-demand discovery of deferred tools.
 
-LLM 通过 tool_search 按关键词检索工具库，
-获取匹配工具的 name + description，然后再调用具体工具。
+The LLM searches the tool library by keyword through tool_search, obtains matching
+tool names and descriptions, and then invokes a specific tool.
 
-与常驻工具的区别：
-- 常驻工具：name + description 始终在 system prompt 中可见
-- 延迟工具：不在 prompt 中，需要先 tool_search 发现
+Difference from resident tools:
+- Resident tools: name and description are always visible in the system prompt.
+- Deferred tools: omitted from the prompt and must first be discovered through tool_search.
 """
 
 import logging
@@ -16,34 +16,35 @@ from app.tool.registry import TOOL_REGISTRY, register_tool
 
 logger = logging.getLogger("apis")
 
-# 延迟工具名列表 — 不在 system prompt 中直接展示，需 tool_search 发现
+# Deferred tool names are omitted from the system prompt and require tool_search discovery.
 DEFERRED_TOOL_NAMES: set[str] = set()
 
 
 def register_deferred(*names: str):
-    """将工具标记为延迟工具。"""
+    """Mark a tool as deferred."""
     DEFERRED_TOOL_NAMES.update(names)
 
 
 def get_deferred_tools() -> dict[str, object]:
-    """返回所有延迟工具 {name: tool_obj}。"""
+    """Return all deferred tools as {name: tool_obj}."""
     return {n: TOOL_REGISTRY[n] for n in DEFERRED_TOOL_NAMES if n in TOOL_REGISTRY}
 
 
 def get_always_on_tools() -> dict[str, object]:
-    """返回所有常驻工具。"""
+    """Return all resident tools."""
     return {n: t for n, t in TOOL_REGISTRY.items() if n not in DEFERRED_TOOL_NAMES}
 
 
 @register_tool
 @tool
 async def tool_search(query: str) -> str:
-    """搜索可用工具。当常驻工具不足以完成任务时，通过关键词搜索延迟工具库。
+    """Search available tools by keyword when resident tools are insufficient.
 
-    返回匹配工具的 name 和 description。找到需要的工具后，直接按 name 调用它。
+    Return matching tool names and descriptions. After finding a suitable tool,
+    invoke it directly by name.
 
     Args:
-        query: 搜索关键词（如 "图表", "SQL", "术语"）
+        query: Search keywords such as "chart", "SQL", or "terminology".
     """
     if not query:
         return "请提供搜索关键词"

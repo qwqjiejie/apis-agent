@@ -35,7 +35,7 @@ def langfuse_enabled() -> bool:
 
 
 def get_langfuse_callback():
-    """返回 LangChain 兼容的 Langfuse CallbackHandler，未配置时返回 None。"""
+    """Return a LangChain-compatible Langfuse CallbackHandler, or None when unconfigured."""
     client = get_langfuse()
     if client is None:
         return None
@@ -44,7 +44,7 @@ def get_langfuse_callback():
 
 
 def observe(**kwargs):
-    """Langfuse @observe 装饰器的无感包装，未配置时原样返回函数。"""
+    """Wrap Langfuse @observe transparently, returning the function unchanged when unconfigured."""
     client = get_langfuse()
     if client is None:
         return lambda fn: fn
@@ -53,7 +53,7 @@ def observe(**kwargs):
 
 
 def flush_langfuse():
-    """应用关闭时 flush 剩余数据。"""
+    """Flush remaining data during application shutdown."""
     client = get_langfuse()
     if client is not None:
         try:

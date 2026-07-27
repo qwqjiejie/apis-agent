@@ -12,7 +12,7 @@ logger = logging.getLogger("apis")
 
 
 class ToolHotReloader:
-    """监听 tools/ 目录，文件变更时自动重载工具模块并重建 Agent。"""
+    """Watch tools/ and reload tool modules and Agents when files change."""
 
     def __init__(self, tools_dir: Path, on_reload=None):
         self._tools_dir = tools_dir
@@ -80,7 +80,7 @@ class ToolHotReloader:
                     reloaded = True
                     continue
 
-                # 新增/修改：先重载模块，成功后再清旧工具
+            # Added/modified: reload the module first, then remove old tools after success.
                 old_names = [n for n, src in _TOOL_SOURCES.items() if src == module_name]
 
                 try:
@@ -93,7 +93,7 @@ class ToolHotReloader:
                     logger.exception(f"[HotReload] 重载失败: {module_name}")
                     continue
 
-                # 清理新版本不再导出的僵尸工具
+            # Remove stale tools no longer exported by the new version.
                 new_names = [n for n, src in _TOOL_SOURCES.items() if src == module_name]
                 for n in set(old_names) - set(new_names):
                     del TOOL_REGISTRY[n]

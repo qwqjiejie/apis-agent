@@ -1,4 +1,4 @@
-"""注册、登录和匿名数据迁移用例。"""
+"""Registration, login, and anonymous data migration use cases."""
 
 import uuid
 from dataclasses import dataclass
@@ -12,7 +12,7 @@ from app.modules.identity.auth import hash_password, verify_password
 
 
 class IdentityServiceError(Exception):
-    """身份用例错误基类。"""
+    """Base error for identity use cases."""
 
 
 class UsernameAlreadyExistsError(IdentityServiceError):
@@ -30,14 +30,14 @@ class UserIdentity:
 
 
 class IdentityService:
-    """同步业务数据库用例；异步 API 应在线程池中调用。"""
+    """Synchronous application database use cases; async APIs should call them in a thread pool."""
 
     def __init__(self):
         self._schema_ready = False
         self._schema_lock = Lock()
 
     def ensure_schema(self) -> None:
-        """幂等创建认证所需表，兼容已初始化但缺少用户表的旧数据库。"""
+        """Idempotently create auth tables for legacy databases that lack the user table."""
         if self._schema_ready:
             return
         with self._schema_lock:

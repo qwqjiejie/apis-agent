@@ -1,1 +1,1 @@
-"""身份认证、匿名访问与用户隔离能力。"""
+"""Authentication, anonymous access, and user isolation capabilities."""
