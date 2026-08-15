@@ -495,7 +495,23 @@ mypy app/config app/bootstrap app/infrastructure/reliability.py app/modules/iden
 ```bash
 python -m app.evaluation.offline_eval_agent
 python -m app.evaluation.offline_eval_rag
+python -m app.evaluation.offline_eval_ragas --validate-only
+python -m app.evaluation.offline_eval_ragas
 ```
+
+Ragas 入口默认使用 `app/evaluation/datasets/ragas_smoke_dataset.json` 验证框架。
+登录页面后也可以从左侧 **RAG 测评** 进入可视化工作台，上传 JSON 创建后台测评，并查看
+历史列表、四阶段得分、逐指标解读与优化路线、数据集快照和本次运行的模型信息。
+裁判模型由 `RAGAS_JUDGE_MODEL` 独立指定，API key 和 base URL 复用主模型配置；留空时
+回退到 `LLM_MODEL`。正式黄金集可使用 `user_input`、`response`、
+`retrieved_contexts`、`reference` 字段，也兼容现有 deepEval 数据的 `input`、
+`actual_output`、`retrieval_context`、`expected_output` 字段。缺少 `reference` 时运行
+Faithfulness、Answer Relevancy 和无参考 Context Precision；提供 `reference` 后自动增加
+带参考 Context Precision、Context Recall 和 Factual Correctness。JSON 报告保存在
+`DATA_DIR/EVALUATION_RESULTS_DIR/ragas_eval_results.json`，每个指标都包含问题归属、
+优化思想和可执行动作，并按低分优先生成汇总优化计划。
+完整的数据格式、指标解释和调优决策树见
+[`docs/ragas-evaluation.md`](docs/ragas-evaluation.md)。
 
 ## 当前边界
 

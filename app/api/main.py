@@ -14,6 +14,7 @@ from app.api.middleware.rate_limit import RateLimitMiddleware
 from app.api.routes.artifact_routes import router as artifact_router
 from app.api.routes.chat_routes import router as chat_router
 from app.api.routes.feedback_routes import router as feedback_router
+from app.api.routes.evaluation_routes import router as evaluation_router
 from app.api.routes.gateway_routes import router as gateway_router
 from app.api.routes.task_routes import router as task_router
 from app.api.routes.session import router as session_router
@@ -93,6 +94,9 @@ async def lifespan(app: FastAPI):
         s.evaluation_results_path,
     ):
         runtime_dir.mkdir(parents=True, exist_ok=True)
+
+    from app.modules.evaluations.rag_service import rag_evaluation_service
+    rag_evaluation_service.initialize()
 
     # 1. Model gateway
     from app.gateway.model_gateway import ModelGateway
@@ -273,6 +277,7 @@ async def lifespan(app: FastAPI):
 
     # Graceful shutdown
     await task_executor.shutdown()
+    await rag_evaluation_service.shutdown()
     await hot_reloader.stop()
     await sa_reloader.stop()
     await dead_letter_queue.stop_scanner()
@@ -337,6 +342,7 @@ app.include_router(artifact_router, prefix="/api/v1/agent")
 app.include_router(feedback_router, prefix="/api/v1/agent")
 app.include_router(session_router, prefix="/api/v1")
 app.include_router(file_router, prefix="/api/v1")
+app.include_router(evaluation_router, prefix="/api/v1")
 app.include_router(skill_router)
 app.include_router(auth_router)
 

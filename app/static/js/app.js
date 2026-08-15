@@ -1,4 +1,4 @@
-const { createApp, ref, computed, nextTick, onMounted, watch } = Vue;
+const { createApp, ref, computed, nextTick, onMounted, onBeforeUnmount, watch } = Vue;
 
 createApp({
     setup() {
@@ -29,6 +29,21 @@ createApp({
         const isDragOver = ref(false);
         const isSending = ref(false);
         const currentRecommendMsgId = ref(null);
+
+        // ===== RAG 测评状态 =====
+        const workspaceMode = ref('chat');
+        const evaluationRuns = ref([]);
+        const evaluationLoading = ref(false);
+        const evaluationMetadata = ref(null);
+        const selectedEvaluation = ref(null);
+        const showEvaluationCreate = ref(false);
+        const evaluationCreating = ref(false);
+        const evaluationCreateError = ref('');
+        const evaluationDatasetFile = ref(null);
+        const evaluationDatasetPreview = ref(null);
+        const evaluationDatasetPayload = ref(null);
+        const evaluationCreateForm = ref({ name: '', threshold: 0.7 });
+        let evaluationPollTimer = null;
 
         // Toast 通知状态
         const toast = ref({ visible: false, message: '', type: 'error' });
@@ -69,6 +84,11 @@ createApp({
             APP_UTILS.setupMarkdown();
             APP_API.getAnonymousId();
             await restoreAuth();
+        });
+
+        onBeforeUnmount(() => {
+            if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
+            if (toastTimer) clearTimeout(toastTimer);
         });
 
         // ===== 工具函数（使用 utils.js） =====
@@ -203,6 +223,14 @@ createApp({
             selectedFile.value = null;
             uploadedFileId.value = null;
             isSending.value = false;
+            workspaceMode.value = 'chat';
+            evaluationRuns.value = [];
+            selectedEvaluation.value = null;
+            showEvaluationCreate.value = false;
+            if (evaluationPollTimer) {
+                clearTimeout(evaluationPollTimer);
+                evaluationPollTimer = null;
+            }
             authMode.value = 'login';
             showToast('已退出登录', 'info');
         };
@@ -357,7 +385,7 @@ createApp({
                 const fileExt = file.name.split('.').pop().toLowerCase();
 
                 if (!validTypes.includes(file.type) && !validExts.includes(fileExt)) {
-                    showToast('不支持的文件类型，仅支持 PDF、Word、TXT、PNG、JPG 格式');
+                    showToast('不支持的文件类型，请上传常见文档、表格、演示文稿、文本或图片格式');
                     removeFile();
                     return;
                 }
@@ -458,6 +486,36 @@ createApp({
 
             if (messagesContainer.value) {
                 messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight;
+            }
+
+            if (selectedAgent.value === 'file' && hasFile && fileIdToSend) {
+                try {
+                    const result = await APP_API.askFile(
+                        backendUrl.value,
+                        fileIdToSend,
+                        message || '请总结这个文档'
+                    );
+                    aiMsg.content = result.answer || '不知道';
+                    aiMsg.showTimeline = false;
+                    updateStreamContent(aiMsg.content);
+                } catch (error) {
+                    console.error('文件问答错误:', error);
+                    showToast(error.message);
+                    if (chat && chat.messages.length >= 2) {
+                        const lastTwo = chat.messages.slice(-2);
+                        if (lastTwo[0].role === 'user' && lastTwo[1].role === 'assistant') {
+                            chat.messages.splice(chat.messages.length - 2, 2);
+                        }
+                    }
+                } finally {
+                    isSending.value = false;
+                    abortController = null;
+                    currentStreamContentDiv = null;
+                    currentThinkingContentDiv = null;
+                    currentThinkingSectionDiv = null;
+                    currentThinkingContentWrapper = null;
+                }
+                return;
             }
 
             const apiUrl = APP_API.getStreamChatUrl(backendUrl.value);
@@ -739,6 +797,243 @@ createApp({
             currentThinkingContentWrapper = null;
         };
 
+        // ===== RAG 测评 =====
+        const completedEvaluationCount = computed(() => (
+            evaluationRuns.value.filter(run => run.status === 'completed').length
+        ));
+        const runningEvaluationCount = computed(() => (
+            evaluationRuns.value.filter(run => ['queued', 'running'].includes(run.status)).length
+        ));
+        const evaluationMetricRows = computed(() => {
+            const summary = selectedEvaluation.value?.report?.summary || {};
+            const definitions = selectedEvaluation.value?.metricDefinitions || {};
+            return Object.entries(summary).map(([name, metricSummary]) => ({
+                name,
+                summary: metricSummary,
+                definition: definitions[name] || {
+                    label: name,
+                    stage: 'custom',
+                    description: '自定义测评指标。',
+                    scoreMeaning: '请结合该指标的定义与输入数据解读分数。'
+                }
+            }));
+        });
+
+        const hasActiveEvaluation = () => (
+            evaluationRuns.value.some(run => ['queued', 'running'].includes(run.status))
+            || ['queued', 'running'].includes(selectedEvaluation.value?.status)
+        );
+
+        const scheduleEvaluationPoll = () => {
+            if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
+            evaluationPollTimer = null;
+            if (workspaceMode.value !== 'evaluations' || !hasActiveEvaluation()) return;
+            evaluationPollTimer = setTimeout(async () => {
+                await loadEvaluationRuns(false);
+                if (selectedEvaluation.value) {
+                    await loadEvaluationDetail(selectedEvaluation.value.id, false);
+                }
+                scheduleEvaluationPoll();
+            }, 3000);
+        };
+
+        const loadEvaluationMetadata = async () => {
+            if (evaluationMetadata.value) return;
+            evaluationMetadata.value = await APP_API.getRagEvaluationMetadata(backendUrl.value);
+        };
+
+        const loadEvaluationRuns = async (showLoading = true) => {
+            if (showLoading) evaluationLoading.value = true;
+            try {
+                evaluationRuns.value = await APP_API.loadRagEvaluations(backendUrl.value);
+            } catch (error) {
+                showToast(error.message || '获取测评列表失败');
+            } finally {
+                if (showLoading) evaluationLoading.value = false;
+            }
+        };
+
+        const loadEvaluationDetail = async (evaluationId, showLoading = true) => {
+            if (showLoading) evaluationLoading.value = true;
+            try {
+                selectedEvaluation.value = await APP_API.getRagEvaluationDetail(
+                    backendUrl.value,
+                    evaluationId
+                );
+            } catch (error) {
+                showToast(error.message || '获取测评详情失败');
+            } finally {
+                if (showLoading) evaluationLoading.value = false;
+            }
+        };
+
+        const switchWorkspace = async (mode) => {
+            workspaceMode.value = mode;
+            if (mode !== 'evaluations') {
+                if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
+                evaluationPollTimer = null;
+                return;
+            }
+            await Promise.all([loadEvaluationRuns(), loadEvaluationMetadata()]);
+            scheduleEvaluationPoll();
+        };
+
+        const refreshEvaluations = async () => {
+            await loadEvaluationRuns();
+            if (selectedEvaluation.value) {
+                await loadEvaluationDetail(selectedEvaluation.value.id);
+            }
+            scheduleEvaluationPoll();
+        };
+
+        const openEvaluationDetail = async (evaluationId) => {
+            await loadEvaluationDetail(evaluationId);
+            scheduleEvaluationPoll();
+        };
+
+        const closeEvaluationDetail = () => {
+            selectedEvaluation.value = null;
+            scheduleEvaluationPoll();
+        };
+
+        const resetEvaluationCreate = () => {
+            evaluationCreateForm.value = { name: '', threshold: 0.7 };
+            evaluationCreateError.value = '';
+            evaluationDatasetFile.value = null;
+            evaluationDatasetPreview.value = null;
+            evaluationDatasetPayload.value = null;
+        };
+
+        const openEvaluationCreate = async () => {
+            resetEvaluationCreate();
+            showEvaluationCreate.value = true;
+            try {
+                await loadEvaluationMetadata();
+            } catch (error) {
+                evaluationCreateError.value = error.message || '读取模型配置失败';
+            }
+        };
+
+        const closeEvaluationCreate = () => {
+            if (evaluationCreating.value) return;
+            showEvaluationCreate.value = false;
+            resetEvaluationCreate();
+        };
+
+        const handleEvaluationDataset = async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            evaluationCreateError.value = '';
+            evaluationDatasetFile.value = null;
+            evaluationDatasetPreview.value = null;
+            evaluationDatasetPayload.value = null;
+            if (!file) return;
+            if (file.size > 10 * 1024 * 1024) {
+                evaluationCreateError.value = '数据集不能超过 10 MB';
+                return;
+            }
+            try {
+                const payload = JSON.parse(await file.text());
+                const samples = Array.isArray(payload)
+                    ? payload
+                    : payload?.samples || payload?.goldens;
+                if (!Array.isArray(samples) || samples.length === 0) {
+                    throw new Error('数据集必须是非空数组，或包含非空 samples/goldens 数组');
+                }
+                if (samples.length > 1000) {
+                    throw new Error('单次测评最多支持 1000 条样本');
+                }
+                let referenceCount = 0;
+                let contextCount = 0;
+                samples.forEach((sample, index) => {
+                    if (!sample || typeof sample !== 'object' || Array.isArray(sample)) {
+                        throw new Error(`第 ${index + 1} 条样本必须是对象`);
+                    }
+                    const question = sample.user_input || sample.question || sample.input;
+                    if (!String(question || '').trim()) {
+                        throw new Error(`第 ${index + 1} 条样本缺少 user_input/question/input`);
+                    }
+                    if (sample.reference || sample.expected_output) referenceCount += 1;
+                    const contexts = sample.retrieved_contexts || sample.retrieval_context || [];
+                    if (Array.isArray(contexts)) contextCount += contexts.length;
+                });
+                evaluationDatasetFile.value = file;
+                evaluationDatasetPayload.value = payload;
+                evaluationDatasetPreview.value = {
+                    sampleCount: samples.length,
+                    referenceCount,
+                    contextCount
+                };
+                if (!evaluationCreateForm.value.name) {
+                    evaluationCreateForm.value.name = file.name.replace(/\.json$/i, '') + ' 测评';
+                }
+            } catch (error) {
+                evaluationCreateError.value = error.message || 'JSON 数据集解析失败';
+            }
+        };
+
+        const submitEvaluation = async () => {
+            if (evaluationCreating.value) return;
+            evaluationCreateError.value = '';
+            if (!evaluationCreateForm.value.name.trim()) {
+                evaluationCreateError.value = '请输入测评名称';
+                return;
+            }
+            if (!evaluationDatasetPayload.value || !evaluationDatasetFile.value) {
+                evaluationCreateError.value = '请选择有效的 JSON 数据集';
+                return;
+            }
+            evaluationCreating.value = true;
+            try {
+                const created = await APP_API.createRagEvaluation(backendUrl.value, {
+                    name: evaluationCreateForm.value.name.trim(),
+                    datasetName: evaluationDatasetFile.value.name,
+                    dataset: evaluationDatasetPayload.value,
+                    threshold: Number(evaluationCreateForm.value.threshold)
+                });
+                showEvaluationCreate.value = false;
+                resetEvaluationCreate();
+                await loadEvaluationRuns(false);
+                await loadEvaluationDetail(created.id, false);
+                showToast('测评已创建，正在后台运行', 'success');
+                scheduleEvaluationPoll();
+            } catch (error) {
+                evaluationCreateError.value = error.message || '创建测评失败';
+            } finally {
+                evaluationCreating.value = false;
+            }
+        };
+
+        const formatEvaluationDate = (value) => {
+            if (!value) return '--';
+            const date = new Date(value);
+            if (Number.isNaN(date.getTime())) return value;
+            return new Intl.DateTimeFormat('zh-CN', {
+                month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+            }).format(date);
+        };
+        const formatScore = (score) => (
+            score === null || score === undefined ? '--' : `${(Number(score) * 100).toFixed(1)}%`
+        );
+        const formatPercent = (score) => (
+            score === null || score === undefined ? '--' : `${Math.round(Number(score) * 100)}%`
+        );
+        const scoreWidth = (score) => (
+            score === null || score === undefined ? '0%' : `${Math.max(0, Math.min(100, Number(score) * 100))}%`
+        );
+        const stageHeight = (score) => (
+            score === null || score === undefined ? '8px' : `${10 + Math.max(0, Math.min(1, Number(score))) * 28}px`
+        );
+        const statusLabel = (status) => ({
+            queued: '等待中', running: '运行中', completed: '已完成', failed: '失败'
+        }[status] || status);
+        const statusIcon = (status) => ({
+            queued: 'fas fa-clock',
+            running: 'fas fa-spinner fa-spin',
+            completed: 'fas fa-circle-check',
+            failed: 'fas fa-circle-xmark'
+        }[status] || 'fas fa-circle-info');
+
         // ===== UI 交互 =====
         const selectAgent = (agentId) => {
             if (selectedFile.value) {
@@ -902,6 +1197,35 @@ createApp({
             switchAuthMode,
             submitAuth,
             logout,
+            workspaceMode,
+            switchWorkspace,
+            evaluationRuns,
+            evaluationLoading,
+            evaluationMetadata,
+            selectedEvaluation,
+            completedEvaluationCount,
+            runningEvaluationCount,
+            evaluationMetricRows,
+            showEvaluationCreate,
+            evaluationCreating,
+            evaluationCreateError,
+            evaluationDatasetFile,
+            evaluationDatasetPreview,
+            evaluationCreateForm,
+            refreshEvaluations,
+            openEvaluationDetail,
+            closeEvaluationDetail,
+            openEvaluationCreate,
+            closeEvaluationCreate,
+            handleEvaluationDataset,
+            submitEvaluation,
+            formatEvaluationDate,
+            formatScore,
+            formatPercent,
+            scoreWidth,
+            stageHeight,
+            statusLabel,
+            statusIcon,
             toast,
             showToast,
             hideToast,

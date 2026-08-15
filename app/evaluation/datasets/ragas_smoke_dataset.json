@@ -1,0 +1,13 @@
+{
+  "samples": [
+    {
+      "id": "smoke-rag-definition",
+      "user_input": "什么是 RAG 检索增强生成？",
+      "response": "RAG 是一种先从外部知识库检索相关内容，再把检索结果提供给生成模型作答的架构，可用于降低幻觉并提高回答准确性。",
+      "retrieved_contexts": [
+        "RAG（Retrieval-Augmented Generation）将信息检索与生成模型结合。系统先根据问题检索知识库中的相关文档，再把文档作为上下文交给模型生成回答，从而减少幻觉并提高准确性。"
+      ],
+      "reference": "RAG 是一种结合信息检索和文本生成的架构，通过外部知识库的相关文档增强模型回答。"
+    }
+  ]
+}

@@ -1,19 +1,38 @@
+import csv
+import json
 import logging
 import os
+import zipfile
+from html.parser import HTMLParser
+from pathlib import Path
+from xml.etree import ElementTree
 
 logger = logging.getLogger("apis")
 
 MAX_TEXT_LENGTH = 50000
 
 SUPPORTED_TYPES = {
-    "pdf", "doc", "docx", "txt", "png", "jpg", "jpeg", "gif", "bmp", "webp",
+    "pdf", "doc", "docx", "txt", "md", "markdown", "csv", "tsv", "json",
+    "xlsx", "xls", "pptx", "ppt", "html", "htm",
+    "png", "jpg", "jpeg", "gif", "bmp", "webp",
 }
 
 ALLOWED_MIME_TYPES = {
     "pdf":  ["application/pdf"],
     "doc":  ["application/msword"],
     "docx": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
-    "txt":  ["text/plain"],
+    "txt":  ["text/plain", "application/octet-stream"],
+    "md": ["text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"],
+    "markdown": ["text/markdown", "text/x-markdown", "text/plain", "application/octet-stream"],
+    "csv": ["text/csv", "application/csv", "application/vnd.ms-excel", "text/plain", "application/octet-stream"],
+    "tsv": ["text/tab-separated-values", "text/plain", "application/octet-stream"],
+    "json": ["application/json", "text/json", "text/plain", "application/octet-stream"],
+    "xlsx": ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/octet-stream"],
+    "xls": ["application/vnd.ms-excel", "application/octet-stream"],
+    "pptx": ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/octet-stream"],
+    "ppt": ["application/vnd.ms-powerpoint", "application/octet-stream"],
+    "html": ["text/html", "application/xhtml+xml", "text/plain", "application/octet-stream"],
+    "htm": ["text/html", "application/xhtml+xml", "text/plain", "application/octet-stream"],
     "png":  ["image/png"],
     "jpg":  ["image/jpeg"],
     "jpeg": ["image/jpeg"],
@@ -52,8 +71,18 @@ def parse_file(file_path: str, filename: str) -> str | None:
             return _parse_pdf(file_path)
         elif ext in ("doc", "docx"):
             return _parse_docx(file_path)
-        elif ext == "txt":
+        elif ext in ("txt", "md", "markdown"):
             return _parse_txt(file_path)
+        elif ext in ("csv", "tsv"):
+            return _parse_delimited(file_path, delimiter="\t" if ext == "tsv" else ",")
+        elif ext == "json":
+            return _parse_json(file_path)
+        elif ext in ("xlsx", "xls"):
+            return _parse_xlsx(file_path)
+        elif ext in ("pptx", "ppt"):
+            return _parse_pptx(file_path)
+        elif ext in ("html", "htm"):
+            return _parse_html(file_path)
         else:
             return _parse_image(file_path)
     except Exception as e:
@@ -82,6 +111,137 @@ def _parse_docx(file_path: str) -> str:
 def _parse_txt(file_path: str) -> str:
     with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
         return f.read()[:MAX_TEXT_LENGTH]
+
+
+def _parse_delimited(file_path: str, *, delimiter: str) -> str:
+    lines = []
+    with open(file_path, "r", encoding="utf-8", errors="ignore", newline="") as f:
+        reader = csv.reader(f, delimiter=delimiter)
+        for row in reader:
+            cells = [cell.strip() for cell in row if cell and cell.strip()]
+            if cells:
+                lines.append(" | ".join(cells))
+            if sum(len(line) for line in lines) >= MAX_TEXT_LENGTH:
+                break
+    return "\n".join(lines)[:MAX_TEXT_LENGTH]
+
+
+def _parse_json(file_path: str) -> str:
+    raw = Path(file_path).read_text(encoding="utf-8", errors="ignore")
+    try:
+        data = json.loads(raw)
+        return json.dumps(data, ensure_ascii=False, indent=2)[:MAX_TEXT_LENGTH]
+    except json.JSONDecodeError:
+        return raw[:MAX_TEXT_LENGTH]
+
+
+def _parse_xlsx(file_path: str) -> str:
+    """Extract readable cell text from XLSX without requiring an Excel runtime."""
+    if get_file_type(file_path) == "xls":
+        logger.warning("旧版 .xls 解析能力有限，建议转换为 .xlsx 后上传")
+        return ""
+
+    ns = {
+        "main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+        "rel": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+        "pkg_rel": "http://schemas.openxmlformats.org/package/2006/relationships",
+    }
+    texts = []
+    with zipfile.ZipFile(file_path) as archive:
+        shared_strings = _read_xlsx_shared_strings(archive, ns)
+        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        rels = ElementTree.fromstring(archive.read("xl/_rels/workbook.xml.rels"))
+        rel_targets = {
+            rel.attrib["Id"]: rel.attrib["Target"]
+            for rel in rels.findall("pkg_rel:Relationship", ns)
+        }
+        for sheet in workbook.findall("main:sheets/main:sheet", ns):
+            name = sheet.attrib.get("name", "Sheet")
+            rel_id = sheet.attrib.get(f"{{{ns['rel']}}}id")
+            target = rel_targets.get(rel_id or "")
+            if not target:
+                continue
+            clean_target = target.lstrip("/")
+            sheet_path = clean_target if clean_target.startswith("xl/") else "xl/" + clean_target
+            texts.append(f"# {name}")
+            texts.extend(_read_xlsx_sheet(archive, sheet_path, shared_strings, ns))
+            if sum(len(line) for line in texts) >= MAX_TEXT_LENGTH:
+                break
+    return "\n".join(texts)[:MAX_TEXT_LENGTH]
+
+
+def _read_xlsx_shared_strings(archive: zipfile.ZipFile, ns: dict[str, str]) -> list[str]:
+    try:
+        root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+    except KeyError:
+        return []
+    values = []
+    for item in root.findall("main:si", ns):
+        parts = [node.text or "" for node in item.findall(".//main:t", ns)]
+        values.append("".join(parts))
+    return values
+
+
+def _read_xlsx_sheet(
+    archive: zipfile.ZipFile,
+    sheet_path: str,
+    shared_strings: list[str],
+    ns: dict[str, str],
+) -> list[str]:
+    rows = []
+    root = ElementTree.fromstring(archive.read(sheet_path))
+    for row in root.findall(".//main:row", ns):
+        cells = []
+        for cell in row.findall("main:c", ns):
+            value_node = cell.find("main:v", ns)
+            if value_node is None or value_node.text is None:
+                continue
+            value = value_node.text
+            if cell.attrib.get("t") == "s":
+                try:
+                    value = shared_strings[int(value)]
+                except (ValueError, IndexError):
+                    pass
+            if value.strip():
+                cells.append(value.strip())
+        if cells:
+            rows.append(" | ".join(cells))
+    return rows
+
+
+def _parse_pptx(file_path: str) -> str:
+    if get_file_type(file_path) == "ppt":
+        logger.warning("旧版 .ppt 解析能力有限，建议转换为 .pptx 后上传")
+        return ""
+    from pptx import Presentation
+
+    prs = Presentation(file_path)
+    slides = []
+    for i, slide in enumerate(prs.slides, 1):
+        parts = []
+        for shape in slide.shapes:
+            if hasattr(shape, "text") and shape.text.strip():
+                parts.append(shape.text.strip())
+        if parts:
+            slides.append(f"# Slide {i}\n" + "\n".join(parts))
+    return "\n\n".join(slides)[:MAX_TEXT_LENGTH]
+
+
+class _TextHTMLParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts: list[str] = []
+
+    def handle_data(self, data: str) -> None:
+        text = data.strip()
+        if text:
+            self.parts.append(text)
+
+
+def _parse_html(file_path: str) -> str:
+    parser = _TextHTMLParser()
+    parser.feed(Path(file_path).read_text(encoding="utf-8", errors="ignore"))
+    return "\n".join(parser.parts)[:MAX_TEXT_LENGTH]
 
 
 def _parse_image(file_path: str) -> str | None:

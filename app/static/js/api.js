@@ -273,6 +273,66 @@ const uploadFile = async (backendUrl, file) => {
     throw new Error(result.message || '文件上传失败');
 };
 
+// 严格文件问答
+const askFile = async (backendUrl, fileId, question, options = {}) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/file/ask`, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify({
+            fileId,
+            question,
+            topK: options.topK || 5,
+            returnContext: !!options.returnContext
+        })
+    });
+    const result = await parseJsonResponse(response, '文件问答失败');
+    return result.data;
+};
+
+// ===== RAG 测评接口 =====
+
+const loadRagEvaluations = async (backendUrl) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/rag`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取测评列表失败');
+    return result.data || [];
+};
+
+const getRagEvaluationMetadata = async (backendUrl) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/rag/metadata`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取测评配置失败');
+    return result.data;
+};
+
+const getRagEvaluationDetail = async (backendUrl, evaluationId) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/rag/${encodeURIComponent(evaluationId)}`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取测评详情失败');
+    return result.data;
+};
+
+const createRagEvaluation = async (backendUrl, payload) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/rag`, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify(payload)
+    });
+    const result = await parseJsonResponse(response, '创建测评失败');
+    return result.data;
+};
+
 // 能力前缀映射（前端根据选中Agent拼接前缀到用户消息前）
 const CAPABILITY_PREFIX_MAP = {
     'chat': '',
@@ -330,6 +390,11 @@ window.APP_API = {
     getChatDetail,
     deleteChat,
     uploadFile,
+    askFile,
+    loadRagEvaluations,
+    getRagEvaluationMetadata,
+    getRagEvaluationDetail,
+    createRagEvaluation,
     getStreamChatUrl,
     buildPrefixedMessage,
     stopStream

@@ -1,4 +1,4 @@
-from app.modules.documents.parsing import get_file_type, is_supported, validate_mime_type
+from app.modules.documents.parsing import get_file_type, is_supported, parse_file, validate_mime_type
 
 
 class TestGetFileType:
@@ -33,6 +33,21 @@ class TestIsSupported:
 
     def test_txt(self):
         assert is_supported("notes.txt") is True
+
+    def test_markdown(self):
+        assert is_supported("notes.md") is True
+
+    def test_csv(self):
+        assert is_supported("table.csv") is True
+
+    def test_xlsx(self):
+        assert is_supported("table.xlsx") is True
+
+    def test_pptx(self):
+        assert is_supported("slides.pptx") is True
+
+    def test_html(self):
+        assert is_supported("page.html") is True
 
     def test_png(self):
         assert is_supported("screenshot.png") is True
@@ -103,3 +118,36 @@ class TestValidateMimeType:
     def test_gif_correct_mime(self):
         valid, _ = validate_mime_type("anim.gif", "image/gif")
         assert valid is True
+
+    def test_markdown_octet_stream_mime(self):
+        valid, _ = validate_mime_type("notes.md", "application/octet-stream")
+        assert valid is True
+
+    def test_xlsx_correct_mime(self):
+        valid, _ = validate_mime_type(
+            "sheet.xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        assert valid is True
+
+
+class TestParseAdditionalFormats:
+    def test_parse_csv(self, tmp_path):
+        path = tmp_path / "items.csv"
+        path.write_text("name,value\nalpha,42\n", encoding="utf-8")
+
+        assert "alpha | 42" in parse_file(str(path), path.name)
+
+    def test_parse_json(self, tmp_path):
+        path = tmp_path / "data.json"
+        path.write_text('{"answer": "不知道"}', encoding="utf-8")
+
+        assert '"answer": "不知道"' in parse_file(str(path), path.name)
+
+    def test_parse_html(self, tmp_path):
+        path = tmp_path / "page.html"
+        path.write_text("<html><body><h1>标题</h1><p>正文</p></body></html>", encoding="utf-8")
+
+        parsed = parse_file(str(path), path.name)
+        assert "标题" in parsed
+        assert "正文" in parsed

@@ -18,12 +18,23 @@ const SUPPORTED_FILE_TYPES = {
         'application/pdf',
         'application/msword',
         'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        'application/json',
+        'text/csv',
+        'text/tab-separated-values',
+        'text/markdown',
+        'text/html',
         'text/plain',
         'image/png',
         'image/jpeg',
         'image/jpg'
     ],
-    extensions: ['pdf', 'doc', 'docx', 'txt', 'png', 'jpg', 'jpeg']
+    extensions: [
+        'pdf', 'doc', 'docx', 'txt', 'md', 'markdown', 'csv', 'tsv', 'json',
+        'xlsx', 'xls', 'pptx', 'ppt', 'html', 'htm',
+        'png', 'jpg', 'jpeg', 'gif', 'bmp', 'webp'
+    ]
 };
 
 // 流式消息类型

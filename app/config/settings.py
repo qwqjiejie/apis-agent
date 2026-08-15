@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o"
     fallback_model: str = ""  # Fallback model name (leave empty to disable fallback)
 
+    # Ragas judge configuration. The judge reuses the main OpenAI-compatible API.
+    # Leave empty to use llm_model; set a stronger model for formal evaluations.
+    ragas_judge_model: str = ""
+
     # Vision model configuration (image recognition)
     vision_model: str = "qwen3.7-plus"
 
@@ -148,6 +152,10 @@ class Settings(BaseSettings):
     @property
     def evaluation_results_path(self) -> Path:
         return self.resolve_data_path(self.evaluation_results_dir)
+
+    @property
+    def resolved_ragas_judge_model(self) -> str:
+        return self.ragas_judge_model or self.llm_model
 
     @property
     def bundled_skills_path(self) -> Path:

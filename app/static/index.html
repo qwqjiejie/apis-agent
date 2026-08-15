@@ -124,12 +124,24 @@
                             <i class="fas fa-right-from-bracket"></i>
                         </button>
                     </div>
-                    <button class="new-chat-btn" @click="createNewChat">
+                    <nav class="workspace-nav" aria-label="工作区导航">
+                        <button :class="['workspace-nav-item', { active: workspaceMode === 'chat' }]"
+                                @click="switchWorkspace('chat')">
+                            <i class="fas fa-message"></i>
+                            <span>对话</span>
+                        </button>
+                        <button :class="['workspace-nav-item', { active: workspaceMode === 'evaluations' }]"
+                                @click="switchWorkspace('evaluations')">
+                            <i class="fas fa-chart-line"></i>
+                            <span>RAG 测评</span>
+                        </button>
+                    </nav>
+                    <button v-if="workspaceMode === 'chat'" class="new-chat-btn" @click="createNewChat">
                         <i class="fas fa-plus"></i>
                         <span>新对话</span>
                     </button>
                 </div>
-                <div class="chat-list">
+                <div v-if="workspaceMode === 'chat'" class="chat-list">
                     <div v-for="chat in chatList" :key="chat.id"
                          :class="['chat-item', { active: currentChatId === chat.id }]"
                          @click="selectChat(chat.id)">
@@ -137,6 +149,25 @@
                         <span v-if="!chat.isNew" class="delete-btn" @click.stop="deleteChat(chat.id)">
                             <i class="fas fa-trash-alt"></i>
                         </span>
+                    </div>
+                </div>
+                <div v-else class="evaluation-sidebar">
+                    <p class="evaluation-sidebar-label">运行概览</p>
+                    <div class="evaluation-sidebar-stat">
+                        <strong>{{ evaluationRuns.length }}</strong>
+                        <span>全部测评</span>
+                    </div>
+                    <div class="evaluation-sidebar-stat">
+                        <strong>{{ completedEvaluationCount }}</strong>
+                        <span>已完成</span>
+                    </div>
+                    <div class="evaluation-sidebar-stat">
+                        <strong>{{ runningEvaluationCount }}</strong>
+                        <span>运行中</span>
+                    </div>
+                    <div class="evaluation-sidebar-note">
+                        <i class="fas fa-circle-info"></i>
+                        <span>阶段分数用于定位问题，指标详情给出对应优化路线。</span>
                     </div>
                 </div>
                 <div class="sidebar-footer">
@@ -148,7 +179,7 @@
             </div>
 
             <!-- 右侧聊天区域 -->
-            <div class="main-content">
+            <div v-if="workspaceMode === 'chat'" class="main-content">
                 <!-- 消息列表 -->
                 <div class="messages-container" ref="messagesContainer">
                     <div v-if="currentChat && currentChat.messages.length === 0" class="empty-state">
@@ -375,6 +406,242 @@
                     </div>
                 </div>
             </div>
+
+            <main v-else class="evaluation-main">
+                <header class="evaluation-header">
+                    <div>
+                        <button v-if="selectedEvaluation" class="evaluation-back" @click="closeEvaluationDetail">
+                            <i class="fas fa-arrow-left"></i>
+                            <span>返回测评列表</span>
+                        </button>
+                        <p class="evaluation-kicker">RAG QUALITY WORKBENCH</p>
+                        <h1>{{ selectedEvaluation ? selectedEvaluation.name : 'RAG 测评' }}</h1>
+                        <p>{{ selectedEvaluation ? '查看本次运行的链路表现、指标含义与优化方向' : '用一致的数据与裁判，定位检索、排序和生成链路的问题' }}</p>
+                    </div>
+                    <div class="evaluation-header-actions">
+                        <button class="icon-command" @click="refreshEvaluations" title="刷新测评状态">
+                            <i :class="['fas', 'fa-rotate', { 'fa-spin': evaluationLoading }]"></i>
+                        </button>
+                        <button class="evaluation-create-btn" @click="openEvaluationCreate">
+                            <i class="fas fa-plus"></i>
+                            <span>创建测评</span>
+                        </button>
+                    </div>
+                </header>
+
+                <section v-if="!selectedEvaluation" class="evaluation-list-view">
+                    <div class="evaluation-list-toolbar">
+                        <div class="evaluation-list-title">
+                            <h2>测评记录</h2>
+                            <span>{{ evaluationRuns.length }} 次运行</span>
+                        </div>
+                        <div class="evaluation-legend">
+                            <span><i class="status-dot completed"></i>已完成</span>
+                            <span><i class="status-dot running"></i>运行中</span>
+                            <span><i class="status-dot failed"></i>失败</span>
+                        </div>
+                    </div>
+
+                    <div v-if="evaluationLoading && evaluationRuns.length === 0" class="evaluation-loading-state">
+                        <i class="fas fa-spinner fa-spin"></i>
+                        <span>正在读取测评记录</span>
+                    </div>
+
+                    <div v-else-if="evaluationRuns.length === 0" class="evaluation-empty-state">
+                        <div class="evaluation-empty-mark"><i class="fas fa-chart-column"></i></div>
+                        <h2>还没有测评记录</h2>
+                        <p>上传一份 JSON 数据集，创建第一条可追踪的 RAG 质量基线。</p>
+                        <button class="evaluation-create-btn" @click="openEvaluationCreate">
+                            <i class="fas fa-plus"></i>
+                            <span>创建测评</span>
+                        </button>
+                    </div>
+
+                    <div v-else class="evaluation-table-wrap">
+                        <table class="evaluation-table">
+                            <thead>
+                                <tr>
+                                    <th>测评</th>
+                                    <th>数据集</th>
+                                    <th>模型组合</th>
+                                    <th>阶段表现</th>
+                                    <th>综合分</th>
+                                    <th>状态</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="run in evaluationRuns" :key="run.id" @click="openEvaluationDetail(run.id)">
+                                    <td>
+                                        <strong>{{ run.name }}</strong>
+                                        <small>{{ formatEvaluationDate(run.createdAt) }}</small>
+                                    </td>
+                                    <td>
+                                        <span>{{ run.dataset.name }}</span>
+                                        <small>{{ run.dataset.sampleCount }} 条 · {{ run.dataset.referenceCount }} 条含参考答案</small>
+                                    </td>
+                                    <td>
+                                        <span>{{ run.models.main.model }}</span>
+                                        <small>Judge · {{ run.models.judge.model }}</small>
+                                    </td>
+                                    <td>
+                                        <div class="mini-stage-track">
+                                            <span v-for="stage in run.stages" :key="stage.id"
+                                                  :class="stage.status"
+                                                  :style="{ height: stageHeight(stage.score) }"
+                                                  :title="stage.label + ': ' + formatScore(stage.score)"></span>
+                                        </div>
+                                    </td>
+                                    <td><strong class="evaluation-score">{{ formatScore(run.overallScore) }}</strong></td>
+                                    <td>
+                                        <span :class="['evaluation-status', run.status]">
+                                            <i :class="statusIcon(run.status)"></i>
+                                            {{ statusLabel(run.status) }}
+                                        </span>
+                                        <small v-if="run.status === 'running' || run.status === 'queued'">{{ run.progress }}%</small>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+
+                <section v-else class="evaluation-detail-view">
+                    <div class="evaluation-detail-strip">
+                        <span :class="['evaluation-status', selectedEvaluation.status]">
+                            <i :class="statusIcon(selectedEvaluation.status)"></i>
+                            {{ statusLabel(selectedEvaluation.status) }}
+                        </span>
+                        <span>ID {{ selectedEvaluation.id.slice(0, 10) }}</span>
+                        <span>阈值 {{ selectedEvaluation.threshold.toFixed(2) }}</span>
+                        <span>{{ formatEvaluationDate(selectedEvaluation.createdAt) }}</span>
+                    </div>
+
+                    <div v-if="selectedEvaluation.status === 'running' || selectedEvaluation.status === 'queued'"
+                         class="evaluation-progress-band">
+                        <div>
+                            <strong>测评运行中</strong>
+                            <span>Ragas 正在逐条处理数据集</span>
+                        </div>
+                        <div class="evaluation-progress-track">
+                            <span :style="{ width: selectedEvaluation.progress + '%' }"></span>
+                        </div>
+                        <strong>{{ selectedEvaluation.progress }}%</strong>
+                    </div>
+
+                    <div v-if="selectedEvaluation.status === 'failed'" class="evaluation-error-band">
+                        <i class="fas fa-triangle-exclamation"></i>
+                        <div><strong>测评未完成</strong><span>{{ selectedEvaluation.error }}</span></div>
+                    </div>
+
+                    <section class="evaluation-section">
+                        <div class="evaluation-section-heading">
+                            <div><span>01</span><h2>运行基础信息</h2></div>
+                            <p>本次结果对应的模型、检索引擎与数据版本</p>
+                        </div>
+                        <div class="model-facts">
+                            <div class="model-fact">
+                                <i class="fas fa-comment-dots"></i>
+                                <span>主模型</span>
+                                <strong>{{ selectedEvaluation.models.main.model }}</strong>
+                                <small>{{ selectedEvaluation.models.main.protocol }}</small>
+                            </div>
+                            <div class="model-fact">
+                                <i class="fas fa-vector-square"></i>
+                                <span>Embedding</span>
+                                <strong>{{ selectedEvaluation.models.embedding.model }}</strong>
+                                <small>{{ selectedEvaluation.models.embedding.dimensions }} dimensions</small>
+                            </div>
+                            <div class="model-fact judge">
+                                <i class="fas fa-scale-balanced"></i>
+                                <span>Ragas 裁判</span>
+                                <strong>{{ selectedEvaluation.models.judge.model }}</strong>
+                                <small>复用主模型 API</small>
+                            </div>
+                            <div class="model-fact">
+                                <i class="fas fa-database"></i>
+                                <span>检索与框架</span>
+                                <strong>{{ selectedEvaluation.models.retrieval.engine }}</strong>
+                                <small>Ragas {{ selectedEvaluation.models.framework.version }}</small>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="evaluation-section">
+                        <div class="evaluation-section-heading">
+                            <div><span>02</span><h2>阶段得分</h2></div>
+                            <p>沿 RAG 链路从召回到答案质量逐段定位</p>
+                        </div>
+                        <div class="stage-score-grid">
+                            <div v-for="(stage, index) in selectedEvaluation.stages" :key="stage.id" class="stage-score-item">
+                                <div class="stage-score-order">0{{ index + 1 }}</div>
+                                <div class="stage-score-value" :class="stage.status">{{ formatScore(stage.score) }}</div>
+                                <h3>{{ stage.label }}</h3>
+                                <p>{{ stage.description }}</p>
+                                <div class="stage-score-line"><span :style="{ width: scoreWidth(stage.score) }"></span></div>
+                                <small v-if="stage.status === 'not_available'">等待含黄金答案的数据</small>
+                                <small v-else>{{ stage.status === 'passed' ? '达到当前阈值' : '需要优先优化' }}</small>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section v-if="selectedEvaluation.report" class="evaluation-section">
+                        <div class="evaluation-section-heading">
+                            <div><span>03</span><h2>指标解读与优化</h2></div>
+                            <p>每个数字对应的含义、边界和下一步动作</p>
+                        </div>
+                        <div class="metric-analysis-list">
+                            <article v-for="metric in evaluationMetricRows" :key="metric.name" class="metric-analysis-item">
+                                <div class="metric-score-block">
+                                    <span>{{ metric.definition.stage }}</span>
+                                    <strong>{{ formatScore(metric.summary.average) }}</strong>
+                                    <small>{{ metric.summary.passed ? 'PASS' : 'REVIEW' }}</small>
+                                </div>
+                                <div class="metric-analysis-body">
+                                    <div class="metric-analysis-title">
+                                        <div><h3>{{ metric.definition.label }}</h3><code>{{ metric.name }}</code></div>
+                                        <span>{{ metric.summary.successful_cases }} 条成功 · {{ metric.summary.failed_cases }} 条失败</span>
+                                    </div>
+                                    <p class="metric-description">{{ metric.definition.description }}</p>
+                                    <p class="metric-boundary"><i class="fas fa-circle-info"></i>{{ metric.definition.scoreMeaning }}</p>
+                                    <div class="metric-optimization">
+                                        <div>
+                                            <span>优化思想</span>
+                                            <p>{{ metric.summary.optimization.idea }}</p>
+                                        </div>
+                                        <div>
+                                            <span>建议动作</span>
+                                            <ol>
+                                                <li v-for="action in metric.summary.optimization.actions" :key="action">{{ action }}</li>
+                                            </ol>
+                                        </div>
+                                    </div>
+                                </div>
+                            </article>
+                        </div>
+                    </section>
+
+                    <section class="evaluation-section dataset-section">
+                        <div class="evaluation-section-heading">
+                            <div><span>04</span><h2>测评数据集</h2></div>
+                            <p>{{ selectedEvaluation.dataset.name }} · {{ selectedEvaluation.dataset.sampleCount }} 条样本 · 参考答案覆盖 {{ formatPercent(selectedEvaluation.dataset.referenceCoverage) }}</p>
+                        </div>
+                        <div class="dataset-table-wrap">
+                            <table class="dataset-table">
+                                <thead><tr><th>用例</th><th>问题</th><th>上下文</th><th>回答</th><th>黄金答案</th></tr></thead>
+                                <tbody>
+                                    <tr v-for="sample in selectedEvaluation.dataset.samples" :key="sample.id">
+                                        <td><code>{{ sample.id }}</code></td>
+                                        <td>{{ sample.user_input }}</td>
+                                        <td>{{ sample.retrieved_contexts.length }} chunks</td>
+                                        <td>{{ sample.response ? '已提供' : '运行时生成' }}</td>
+                                        <td><span :class="['dataset-reference', { available: !!sample.reference }]">{{ sample.reference ? '已提供' : '未提供' }}</span></td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </section>
+                </section>
+            </main>
         </div>
 
         <!-- 连接状态提示 -->
@@ -394,6 +661,65 @@
                 </div>
                 <p class="toast-message">{{ toast.message }}</p>
             </div>
+        </div>
+
+        <div v-if="showEvaluationCreate" class="evaluation-modal-overlay" @click.self="closeEvaluationCreate">
+            <form class="evaluation-modal" @submit.prevent="submitEvaluation">
+                <div class="evaluation-modal-header">
+                    <div><p>NEW EVALUATION</p><h2>创建 RAG 测评</h2></div>
+                    <button type="button" class="icon-command" @click="closeEvaluationCreate" title="关闭">
+                        <i class="fas fa-xmark"></i>
+                    </button>
+                </div>
+
+                <label class="evaluation-field">
+                    <span>测评名称</span>
+                    <input v-model.trim="evaluationCreateForm.name" type="text" maxlength="100" placeholder="例如：知识库回归基线 v1">
+                </label>
+
+                <label class="evaluation-field">
+                    <span>通过阈值 <strong>{{ Number(evaluationCreateForm.threshold).toFixed(2) }}</strong></span>
+                    <input v-model.number="evaluationCreateForm.threshold" type="range" min="0" max="1" step="0.05">
+                </label>
+
+                <div class="evaluation-field">
+                    <span>测评数据集</span>
+                    <button type="button" class="dataset-dropzone" @click="$refs.evaluationDatasetInput.click()">
+                        <i class="fas fa-file-code"></i>
+                        <span v-if="!evaluationDatasetFile">选择 JSON 数据集</span>
+                        <span v-else>{{ evaluationDatasetFile.name }}</span>
+                        <small>支持 samples 或 goldens 格式，最大 10 MB</small>
+                    </button>
+                    <input ref="evaluationDatasetInput" type="file" accept="application/json,.json"
+                           @change="handleEvaluationDataset" hidden>
+                </div>
+
+                <div v-if="evaluationDatasetPreview" class="dataset-preview-strip">
+                    <span><strong>{{ evaluationDatasetPreview.sampleCount }}</strong> 样本</span>
+                    <span><strong>{{ evaluationDatasetPreview.referenceCount }}</strong> 含黄金答案</span>
+                    <span><strong>{{ evaluationDatasetPreview.contextCount }}</strong> 上下文片段</span>
+                </div>
+
+                <div v-if="evaluationMetadata" class="evaluation-model-preview">
+                    <div><span>主模型</span><strong>{{ evaluationMetadata.models.main.model }}</strong></div>
+                    <i class="fas fa-arrow-right"></i>
+                    <div><span>Embedding</span><strong>{{ evaluationMetadata.models.embedding.model }}</strong></div>
+                    <i class="fas fa-arrow-right"></i>
+                    <div><span>裁判</span><strong>{{ evaluationMetadata.models.judge.model }}</strong></div>
+                </div>
+
+                <div v-if="evaluationCreateError" class="evaluation-form-error">
+                    <i class="fas fa-circle-exclamation"></i><span>{{ evaluationCreateError }}</span>
+                </div>
+
+                <div class="evaluation-modal-actions">
+                    <button type="button" class="evaluation-secondary-btn" @click="closeEvaluationCreate">取消</button>
+                    <button type="submit" class="evaluation-create-btn" :disabled="evaluationCreating">
+                        <i :class="['fas', evaluationCreating ? 'fa-spinner fa-spin' : 'fa-play']"></i>
+                        <span>{{ evaluationCreating ? '正在创建' : '开始测评' }}</span>
+                    </button>
+                </div>
+            </form>
         </div>
 
         <!-- 自定义确认对话框 -->

@@ -511,7 +511,16 @@ Offline evaluation entrypoints:
 ```bash
 python -m app.evaluation.offline_eval_agent
 python -m app.evaluation.offline_eval_rag
+python -m app.evaluation.offline_eval_ragas --validate-only
+python -m app.evaluation.offline_eval_ragas
 ```
+
+The Ragas runner uses `app/evaluation/datasets/ragas_smoke_dataset.json` by default.
+After signing in, use **RAG Evaluation** in the sidebar to create background evaluations and
+inspect run history, phase scores, metric guidance, dataset snapshots, and model metadata.
+Set `RAGAS_JUDGE_MODEL` to a stronger judge model; it reuses the main LLM API key and
+base URL. See [`docs/ragas-evaluation.md`](docs/ragas-evaluation.md) for the dataset
+schema, metric selection, report format, and optimization workflow.
 
 ## Current Limitations
 
