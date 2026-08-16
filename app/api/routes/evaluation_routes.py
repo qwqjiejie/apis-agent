@@ -64,6 +64,20 @@ class CreateEvaluationRequest(BaseModel):
     model: str | None = None
 
 
+class ResumeEvaluationRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    model_url: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("model_url", "modelUrl", "llm_base_url"),
+    )
+    model_key: str | None = Field(
+        default=None,
+        validation_alias=AliasChoices("model_key", "modelKey", "llm_api_key"),
+    )
+    model: str | None = None
+
+
 @router.get("/evaluations/rag/metadata")
 async def evaluation_metadata():
     return ok(rag_evaluation_service.metadata())
@@ -192,6 +206,27 @@ async def evaluation_progress(evaluation_id: str, request: Request):
     if not progress:
         return error(404, "测评记录不存在")
     return ok(progress)
+
+
+@router.post("/evaluations/{evaluation_id}/resume")
+async def evaluation_resume(
+    evaluation_id: str,
+    req: ResumeEvaluationRequest,
+    request: Request,
+):
+    try:
+        item = rag_evaluation_service.resume(
+            evaluation_id,
+            user_id=get_current_user_id(request),
+            model_url=req.model_url,
+            model_key=req.model_key,
+            model=req.model,
+        )
+    except ValueError as exc:
+        return error(409, str(exc))
+    if not item:
+        return error(404, "测评记录不存在")
+    return ok(item, message="测评任务已继续执行")
 
 
 @router.delete("/evaluations/{evaluation_id}")

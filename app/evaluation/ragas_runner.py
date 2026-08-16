@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -11,6 +12,11 @@ from typing import Any
 
 from app.evaluation.ragas_advice import build_metric_advice
 
+
+logger = logging.getLogger("apis")
+LOG_TEXT_LIMIT = 1200
+LOG_CONTEXT_PREVIEW_LIMIT = 3
+LOG_CONTEXT_TEXT_LIMIT = 320
 
 GENERATION_PROMPT = """请仅根据给定上下文回答问题。上下文不足时明确说明无法确定。
 
@@ -36,6 +42,40 @@ class RagEvaluationSample:
     file_id: str = ""
     full_text: str = ""
     source_mode: str = "precomputed"
+
+
+def _short_text(value: Any, limit: int = LOG_TEXT_LIMIT) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        text = value
+    else:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    text = text.replace("\r\n", "\n").strip()
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}...(truncated, chars={len(text)})"
+
+
+def _summarize_contexts(contexts: list[str]) -> dict[str, Any]:
+    return {
+        "count": len(contexts),
+        "total_chars": sum(len(item) for item in contexts),
+        "preview": [
+            _short_text(item, LOG_CONTEXT_TEXT_LIMIT)
+            for item in contexts[:LOG_CONTEXT_PREVIEW_LIMIT]
+        ],
+    }
+
+
+def _summarize_metric_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {}
+    for key, value in kwargs.items():
+        if key.endswith("contexts") and isinstance(value, list):
+            summary[key] = _summarize_contexts(value)
+        else:
+            summary[key] = _short_text(value)
+    return summary
 
 
 def _non_empty_strings(value: Any, field_name: str) -> list[str]:
@@ -109,6 +149,7 @@ def parse_ragas_dataset(payload: Any) -> list[RagEvaluationSample]:
 async def complete_sample(
     sample: RagEvaluationSample,
     model_config: dict[str, Any] | None = None,
+    log_context: dict[str, Any] | None = None,
 ) -> RagEvaluationSample:
     """Fill missing retrieval contexts and response through the real RAG path."""
     if not sample.retrieved_contexts:
@@ -122,6 +163,17 @@ async def complete_sample(
         sample.retrieved_contexts = [item["text"] for item in retrieved if item.get("text")]
         if sample.full_text:
             sample.retrieved_contexts.append(sample.full_text[:4000])
+        logger.info(
+            "RAG 测评检索结果 evaluation=%s sample=%s 参数=%s 结果=%s",
+            (log_context or {}).get("evaluation_id"),
+            sample.sample_id,
+            {
+                "file_id": sample.file_id,
+                "question": _short_text(sample.user_input),
+                "full_text_chars": len(sample.full_text or ""),
+            },
+            _summarize_contexts(sample.retrieved_contexts),
+        )
 
     if not sample.retrieved_contexts:
         raise ValueError(f"{sample.sample_id} 未检索到上下文，无法执行生成质量评估")
@@ -134,6 +186,19 @@ async def complete_sample(
             f"[{index}] {text}" for index, text in enumerate(sample.retrieved_contexts, 1)
         )
         runtime_model = model_config or {}
+        logger.info(
+            "RAG 测评主LLM请求 evaluation=%s sample=%s 参数=%s",
+            (log_context or {}).get("evaluation_id"),
+            sample.sample_id,
+            {
+                "model": runtime_model.get("model") or "config_default",
+                "question": _short_text(sample.user_input),
+                "contexts": _summarize_contexts(sample.retrieved_contexts),
+                "prompt_chars": len(
+                    GENERATION_PROMPT.format(question=sample.user_input, context=context)
+                ),
+            },
+        )
         result = await _create_raw_llm(
             model=runtime_model.get("model"),
             api_key=runtime_model.get("api_key"),
@@ -143,6 +208,12 @@ async def complete_sample(
         )
         content = result.content if hasattr(result, "content") else result
         sample.response = extract_text_content(content) or str(content)
+        logger.info(
+            "RAG 测评主LLM结果 evaluation=%s sample=%s 结果=%s",
+            (log_context or {}).get("evaluation_id"),
+            sample.sample_id,
+            _short_text(sample.response),
+        )
     return sample
 
 
@@ -206,6 +277,7 @@ async def evaluate_sample(
     metrics: dict[str, Any],
     threshold: float,
     selected_metrics: set[str] | None = None,
+    runtime_log_context: dict[str, Any] | None = None,
 ) -> dict:
     calls = {
         "faithfulness": {
@@ -249,7 +321,19 @@ async def evaluate_sample(
         metric_calls = {name: kwargs for name, kwargs in calls.items() if name in selected_metrics}
 
     results = {}
+    log_context = runtime_log_context or {}
     for name, kwargs in metric_calls.items():
+        logger.info(
+            "RAG 测评LLM请求 evaluation=%s sample=%s metric=%s 参数=%s",
+            log_context.get("evaluation_id"),
+            sample.sample_id,
+            name,
+            {
+                "judge_model": log_context.get("judge_model") or "config_default",
+                "threshold": threshold,
+                **_summarize_metric_kwargs(kwargs),
+            },
+        )
         try:
             raw_result = await metrics[name].ascore(**kwargs)
             score = float(raw_result.value)
@@ -261,6 +345,17 @@ async def evaluate_sample(
                 "reason": raw_result.reason,
                 "optimization": build_metric_advice(name, score, threshold),
             }
+            logger.info(
+                "RAG 测评LLM结果 evaluation=%s sample=%s metric=%s 结果=%s",
+                log_context.get("evaluation_id"),
+                sample.sample_id,
+                name,
+                {
+                    "score": score,
+                    "passed": score >= threshold,
+                    "reason": _short_text(raw_result.reason),
+                },
+            )
         except Exception as exc:
             results[name] = {
                 "score": None,
@@ -268,6 +363,13 @@ async def evaluate_sample(
                 "reason": f"{type(exc).__name__}: {exc}",
                 "optimization": build_metric_advice(name, 0.0, threshold),
             }
+            logger.warning(
+                "RAG 测评LLM失败 evaluation=%s sample=%s metric=%s 结果=%s",
+                log_context.get("evaluation_id"),
+                sample.sample_id,
+                name,
+                {"error": f"{type(exc).__name__}: {exc}"},
+            )
 
     return {
         "id": sample.sample_id,

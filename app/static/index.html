@@ -516,8 +516,18 @@
                         </div>
                     </section>
 
-                    <section class="rag-eval-grid">
-                        <div class="rag-eval-panel">
+                    <div class="rag-eval-segments">
+                        <button :class="{ active: evaluationView === 'datasets' }" @click="evaluationView = 'datasets'">
+                            <i class="fas fa-database"></i>
+                            <span>黄金数据集</span>
+                        </button>
+                        <button :class="{ active: evaluationView === 'runs' }" @click="evaluationView = 'runs'">
+                            <i class="fas fa-list-check"></i>
+                            <span>测评列表</span>
+                        </button>
+                    </div>
+
+                    <section v-show="evaluationView === 'datasets'" class="rag-eval-panel rag-eval-section-panel">
                             <div class="evaluation-list-toolbar">
                                 <div class="evaluation-list-title">
                                     <h2>黄金数据集</h2>
@@ -581,9 +591,9 @@
                                     </article>
                                 </div>
                             </div>
-                        </div>
+                    </section>
 
-                        <div class="rag-eval-panel main">
+                    <section v-show="evaluationView === 'runs'" class="rag-eval-panel main rag-eval-section-panel">
                             <div class="evaluation-list-toolbar">
                                 <div class="evaluation-list-title">
                                     <h2>测评列表</h2>
@@ -647,6 +657,9 @@
                                                     <button class="icon-command" @click="openEvaluationDetail(run.id)" title="查看详情">
                                                         <i class="fas fa-arrow-up-right-from-square"></i>
                                                     </button>
+                                                    <button v-if="run.status === 'failed'" class="icon-command" @click="openEvaluationResume(run)" title="继续执行">
+                                                        <i class="fas fa-rotate-right"></i>
+                                                    </button>
                                                     <button class="icon-command" :disabled="run.status !== 'completed'" @click="exportEvaluationReport(run.id, 'pdf')" title="导出 PDF">
                                                         <i class="fas fa-file-pdf"></i>
                                                     </button>
@@ -662,18 +675,22 @@
                                     </tbody>
                                 </table>
                             </div>
-                        </div>
                     </section>
 
-                    <section v-if="selectedEvaluation" class="rag-eval-detail-panel">
+                    <section v-if="evaluationView === 'runs' && selectedEvaluation" class="rag-eval-detail-panel">
                         <div class="evaluation-list-toolbar">
                             <div class="evaluation-list-title">
                                 <h2>{{ selectedEvaluation.name }}</h2>
                                 <span>{{ selectedEvaluation.dataset?.name }} · {{ statusLabel(selectedEvaluation.status) }}</span>
                             </div>
-                            <button class="icon-command" @click="closeEvaluationDetail" title="关闭详情">
-                                <i class="fas fa-xmark"></i>
-                            </button>
+                            <div class="rag-row-actions">
+                                <button v-if="selectedEvaluation.status === 'failed'" class="icon-command" @click="openEvaluationResume(selectedEvaluation)" title="继续执行">
+                                    <i class="fas fa-rotate-right"></i>
+                                </button>
+                                <button class="icon-command" @click="closeEvaluationDetail" title="关闭详情">
+                                    <i class="fas fa-xmark"></i>
+                                </button>
+                            </div>
                         </div>
                         <div v-if="selectedEvaluation.status === 'running' || selectedEvaluation.status === 'queued'" class="evaluation-progress-band">
                             <div>
@@ -810,7 +827,10 @@
         <div v-if="showEvaluationCreate" class="evaluation-modal-overlay" @click.self="closeEvaluationCreate">
             <form class="evaluation-modal" @submit.prevent="submitEvaluation">
                 <div class="evaluation-modal-header">
-                    <div><p>NEW EVALUATION</p><h2>创建 Ragas 评估</h2></div>
+                    <div>
+                        <p>{{ evaluationFormMode === 'resume' ? 'RESUME EVALUATION' : 'NEW EVALUATION' }}</p>
+                        <h2>{{ evaluationFormMode === 'resume' ? '继续执行测评' : '创建 Ragas 评估' }}</h2>
+                    </div>
                     <button type="button" class="icon-command" @click="closeEvaluationCreate" title="关闭">
                         <i class="fas fa-xmark"></i>
                     </button>
@@ -818,10 +838,12 @@
 
                 <label class="evaluation-field">
                     <span>测评名称</span>
-                    <input v-model.trim="evaluationCreateForm.name" type="text" maxlength="100" placeholder="例如：知识库回归基线 v1">
+                    <input v-model.trim="evaluationCreateForm.name" type="text" maxlength="100"
+                           :readonly="evaluationFormMode === 'resume'"
+                           placeholder="例如：知识库回归基线 v1">
                 </label>
 
-                <label class="evaluation-field">
+                <label v-if="evaluationFormMode === 'create'" class="evaluation-field">
                     <span>黄金数据集</span>
                     <select v-model="evaluationCreateForm.datasetId">
                         <option value="" disabled>请选择已上传的数据集</option>
@@ -831,22 +853,22 @@
                     </select>
                 </label>
 
-                <label class="evaluation-field">
+                <label v-if="evaluationFormMode === 'create'" class="evaluation-field">
                     <span>RAG 系统端点</span>
                     <input :value="fixedEvaluationEndpoint" type="url" readonly>
                 </label>
 
-                <label class="evaluation-field">
+                <label v-if="evaluationFormMode === 'create'" class="evaluation-field">
                     <span>并发数</span>
                     <input v-model.number="evaluationCreateForm.concurrency" type="number" min="1" max="20">
                 </label>
 
-                <label class="evaluation-field">
+                <label v-if="evaluationFormMode === 'create'" class="evaluation-field">
                     <span>通过阈值 <strong>{{ Number(evaluationCreateForm.threshold).toFixed(2) }}</strong></span>
                     <input v-model.number="evaluationCreateForm.threshold" type="range" min="0" max="1" step="0.05">
                 </label>
 
-                <div class="evaluation-field">
+                <div v-if="evaluationFormMode === 'create'" class="evaluation-field">
                     <span>RAGAS 指标</span>
                     <div class="metric-check-grid">
                         <label v-for="metric in evaluationMetricOptions" :key="metric.name" class="metric-check">
@@ -890,7 +912,7 @@
                     <button type="button" class="evaluation-secondary-btn" @click="closeEvaluationCreate">取消</button>
                     <button type="submit" class="evaluation-create-btn" :disabled="evaluationCreating">
                         <i :class="['fas', evaluationCreating ? 'fa-spinner fa-spin' : 'fa-play']"></i>
-                        <span>{{ evaluationCreating ? '正在创建' : '开始测评' }}</span>
+                        <span>{{ evaluationCreating ? (evaluationFormMode === 'resume' ? '正在继续' : '正在创建') : (evaluationFormMode === 'resume' ? '继续执行' : '开始测评') }}</span>
                     </button>
                 </div>
             </form>

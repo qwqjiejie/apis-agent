@@ -381,6 +381,17 @@ const createEvaluationTask = async (backendUrl, payload) => {
     return result.data;
 };
 
+const resumeEvaluationTask = async (backendUrl, evaluationId, payload) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/${encodeURIComponent(evaluationId)}/resume`, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify(payload)
+    });
+    const result = await parseJsonResponse(response, '继续执行测评失败');
+    return result.data;
+};
+
 const deleteEvaluationTask = async (backendUrl, evaluationId) => {
     const baseUrl = normalizeBackendUrl(backendUrl);
     const response = await fetch(`${baseUrl}/api/v1/evaluations/${encodeURIComponent(evaluationId)}`, {
@@ -625,6 +636,7 @@ window.APP_API = {
     loadEvaluationTasks,
     getEvaluationTaskDetail,
     createEvaluationTask,
+    resumeEvaluationTask,
     deleteEvaluationTask,
     getEvaluationReportUrl,
     loadRagDocuments,

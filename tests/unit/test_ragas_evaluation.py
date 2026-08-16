@@ -1,5 +1,6 @@
 import json
 import asyncio
+import threading
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from app.evaluation.ragas_runner import (
 )
 from app.modules.evaluations.rag_service import (
     RagEvaluationService,
+    _url_path,
     build_runtime_model_config,
     build_stage_scores,
 )
@@ -207,6 +209,11 @@ def test_runtime_model_config_accepts_optional_overrides():
     assert config["apiKey"] == "secret"
     assert config["model"] == "judge-v2"
     assert config["baseUrlSource"] == "request"
+
+
+def test_url_path_removes_scheme_host_and_port():
+    assert _url_path("http://0.0.0.0:8081/api/v1/rag/chat") == "/api/v1/rag/chat"
+    assert _url_path("https://rag.example.com/query?tenant=demo") == "/query?tenant=demo"
 
 
 @pytest.mark.asyncio
@@ -449,11 +456,17 @@ async def test_execute_resumes_from_partial_cases(tmp_path: Path, monkeypatch):
         lambda model_config=None: (None, None, {"faithfulness": object()}),
     )
 
-    async def fake_complete(sample, model_config=None):
+    async def fake_complete(sample, model_config=None, log_context=None):
         completed_samples.append(sample.sample_id)
         return sample
 
-    async def fake_evaluate(sample, metrics, threshold, selected_metrics=None):
+    async def fake_evaluate(
+        sample,
+        metrics,
+        threshold,
+        selected_metrics=None,
+        runtime_log_context=None,
+    ):
         return {
             "id": sample.sample_id,
             "user_input": sample.user_input,
@@ -473,6 +486,84 @@ async def test_execute_resumes_from_partial_cases(tmp_path: Path, monkeypatch):
     assert resumed["status"] == "completed"
     assert resumed["progress"] == 100
     assert [case["id"] for case in resumed["partialCases"]] == ["sample-1", "sample-2"]
+
+
+@pytest.mark.asyncio
+async def test_evaluation_execution_uses_background_thread(tmp_path: Path, monkeypatch):
+    service = RagEvaluationService(root=tmp_path / "rag_runs")
+    caller_thread_id = threading.get_ident()
+    observed = {}
+
+    async def capture_thread(evaluation_id: str):
+        observed["evaluation_id"] = evaluation_id
+        observed["thread_id"] = threading.get_ident()
+
+    monkeypatch.setattr(service, "_execute", capture_thread)
+
+    assert service._schedule("eval-thread") is True
+    await service.wait("eval-thread")
+
+    assert observed["evaluation_id"] == "eval-thread"
+    assert observed["thread_id"] != caller_thread_id
+
+
+def test_failed_evaluation_can_resume_with_new_model_config(tmp_path: Path, monkeypatch):
+    service = RagEvaluationService(root=tmp_path / "rag_runs")
+    monkeypatch.setattr(service, "_schedule", lambda evaluation_id: True)
+    record = {
+        "id": "eval1",
+        "userId": "user-a",
+        "name": "resume eval",
+        "status": "failed",
+        "progress": 25,
+        "threshold": 0.7,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "completedAt": "2026-01-01T00:01:00+00:00",
+        "error": "bad key",
+        "modelConfig": {"apiKey": "old", "baseUrl": "https://old.example.com/v1", "model": "old"},
+        "models": {"judge": {"model": "old"}, "framework": {"version": "test"}},
+        "dataset": {
+            "name": "dataset.json",
+            "sampleCount": 4,
+            "referenceCount": 4,
+            "referenceCoverage": 1.0,
+            "sizeBytes": 1,
+            "samples": [],
+        },
+        "partialCases": [{"id": "sample-1", "metrics": {"faithfulness": {"score": 0.8}}}],
+        "overallScore": None,
+        "stages": [],
+        "metricDefinitions": {},
+        "report": None,
+    }
+    service._write(record)
+
+    resumed = service.resume(
+        "eval1",
+        user_id="user-a",
+        model_url="https://new.example.com/v1",
+        model_key="new-key",
+        model="judge-v2",
+    )
+    raw_record = service._read_path(service.root / "eval1.json")
+
+    assert resumed["status"] == "queued"
+    assert raw_record["status"] == "queued"
+    assert raw_record["progress"] == 24
+    assert raw_record["error"] is None
+    assert raw_record["completedAt"] is None
+    assert raw_record["modelConfig"]["apiKey"] == "new-key"
+    assert raw_record["modelConfig"]["baseUrl"] == "https://new.example.com/v1"
+    assert raw_record["modelConfig"]["model"] == "judge-v2"
+
+
+def test_sample_worker_count_is_limited_by_task_concurrency(tmp_path: Path):
+    service = RagEvaluationService(root=tmp_path / "rag_runs")
+
+    assert service._sample_worker_count({"concurrency": 3}, total=10) == 3
+    assert service._sample_worker_count({"concurrency": 30}, total=25) == 20
+    assert service._sample_worker_count({"concurrency": 8}, total=2) == 2
 
 
 @pytest.mark.asyncio

@@ -40,6 +40,9 @@ createApp({
         const showEvaluationCreate = ref(false);
         const evaluationCreating = ref(false);
         const evaluationCreateError = ref('');
+        const evaluationView = ref('runs');
+        const evaluationFormMode = ref('create');
+        const resumingEvaluationId = ref('');
         const goldenDatasets = ref([]);
         const goldenDatasetsLoading = ref(false);
         const goldenDatasetUploading = ref(false);
@@ -930,6 +933,8 @@ createApp({
         };
 
         const resetEvaluationCreate = () => {
+            evaluationFormMode.value = 'create';
+            resumingEvaluationId.value = '';
             evaluationCreateForm.value = {
                 name: '',
                 datasetId: safeGoldenDatasets.value[0]?.id || '',
@@ -946,6 +951,7 @@ createApp({
 
         const openEvaluationCreate = async () => {
             resetEvaluationCreate();
+            evaluationFormMode.value = 'create';
             showEvaluationCreate.value = true;
             try {
                 await Promise.all([loadEvaluationMetadata(), loadGoldenDatasets(false)]);
@@ -954,6 +960,48 @@ createApp({
                 }
             } catch (error) {
                 evaluationCreateError.value = error.message || '读取模型配置失败';
+            }
+        };
+
+        const openEvaluationResume = async (run) => {
+            const evaluationId = typeof run === 'string' ? run : run?.id;
+            if (!evaluationId) return;
+            evaluationCreateError.value = '';
+            evaluationFormMode.value = 'resume';
+            resumingEvaluationId.value = evaluationId;
+            evaluationCreateForm.value = {
+                name: typeof run === 'object' ? run?.name || '' : '',
+                datasetId: '',
+                ragEndpoint: fixedEvaluationEndpoint,
+                metrics: [...defaultEvaluationMetrics],
+                concurrency: 5,
+                threshold: 0.7,
+                modelUrl: '',
+                modelKey: '',
+                model: ''
+            };
+            showEvaluationCreate.value = true;
+            try {
+                await loadEvaluationMetadata();
+                const detail = await APP_API.getEvaluationTaskDetail(
+                    backendUrl.value,
+                    evaluationId,
+                    { page: 1, page_size: 20 }
+                );
+                selectedEvaluation.value = detail;
+                evaluationCreateForm.value = {
+                    name: detail.name || '',
+                    datasetId: detail.dataset?.id || '',
+                    ragEndpoint: detail.ragEndpoint || fixedEvaluationEndpoint,
+                    metrics: [...(detail.selectedMetrics || defaultEvaluationMetrics)],
+                    concurrency: Number(detail.concurrency) || 5,
+                    threshold: Number(detail.threshold ?? 0.7),
+                    modelUrl: '',
+                    modelKey: '',
+                    model: ''
+                };
+            } catch (error) {
+                evaluationCreateError.value = error.message || '读取测评任务失败';
             }
         };
 
@@ -980,6 +1028,7 @@ createApp({
                     file.name.replace(/\.[^.]+$/, '')
                 );
                 await loadGoldenDatasets(false);
+                evaluationView.value = 'datasets';
                 evaluationCreateForm.value.datasetId = uploaded.id;
                 if (!evaluationCreateForm.value.name) {
                     evaluationCreateForm.value.name = `${uploaded.name || file.name.replace(/\.[^.]+$/, '')} 测评`;
@@ -997,6 +1046,37 @@ createApp({
         const submitEvaluation = async () => {
             if (evaluationCreating.value) return;
             evaluationCreateError.value = '';
+            if (evaluationFormMode.value === 'resume') {
+                if (!resumingEvaluationId.value) {
+                    evaluationCreateError.value = '测评任务不存在';
+                    return;
+                }
+                evaluationCreating.value = true;
+                try {
+                    await APP_API.resumeEvaluationTask(
+                        backendUrl.value,
+                        resumingEvaluationId.value,
+                        {
+                            model_url: evaluationCreateForm.value.modelUrl.trim() || undefined,
+                            model_key: evaluationCreateForm.value.modelKey.trim() || undefined,
+                            model: evaluationCreateForm.value.model.trim() || undefined
+                        }
+                    );
+                    const resumedId = resumingEvaluationId.value;
+                    showEvaluationCreate.value = false;
+                    resetEvaluationCreate();
+                    evaluationView.value = 'runs';
+                    await loadEvaluationRuns(false);
+                    await loadEvaluationDetail(resumedId, false);
+                    showToast('测评已继续执行', 'success');
+                    scheduleEvaluationPoll();
+                } catch (error) {
+                    evaluationCreateError.value = error.message || '继续执行测评失败';
+                } finally {
+                    evaluationCreating.value = false;
+                }
+                return;
+            }
             if (!evaluationCreateForm.value.name.trim()) {
                 evaluationCreateError.value = '请输入测评名称';
                 return;
@@ -1025,6 +1105,7 @@ createApp({
                 showEvaluationCreate.value = false;
                 selectedEvaluation.value = null;
                 resetEvaluationCreate();
+                evaluationView.value = 'runs';
                 await loadEvaluationRuns(false);
                 showToast('测评已创建，正在后台运行', 'success');
                 scheduleEvaluationPoll();
@@ -1565,6 +1646,8 @@ createApp({
             evaluationMetricOptions,
             evaluationMetricRows,
             effectiveEvaluationModel,
+            evaluationView,
+            evaluationFormMode,
             showEvaluationCreate,
             evaluationCreating,
             evaluationCreateError,
@@ -1573,6 +1656,7 @@ createApp({
             openEvaluationDetail,
             closeEvaluationDetail,
             openEvaluationCreate,
+            openEvaluationResume,
             closeEvaluationCreate,
             handleEvaluationDataset,
             submitEvaluation,
