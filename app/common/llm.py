@@ -29,17 +29,23 @@ class ChatOpenAIWithReasoning(ChatOpenAI):
         return generation_chunk
 
 
-def _create_raw_llm() -> ChatOpenAIWithReasoning:
+def _create_raw_llm(
+    *,
+    streaming: bool = True,
+    model: str | None = None,
+    api_key: str | None = None,
+    base_url: str | None = None,
+) -> ChatOpenAIWithReasoning:
     s = get_settings()
     return ChatOpenAIWithReasoning(
-        model=s.llm_model,
-        api_key=s.llm_api_key,
-        base_url=s.llm_base_url,
-        streaming=True,
+        model=model or s.llm_model,
+        api_key=api_key or s.llm_api_key,
+        base_url=base_url or s.llm_base_url,
+        streaming=streaming,
     )
 
 
-def build_llm(gateway=None):
+def build_llm(gateway=None, *, streaming: bool = True):
     """Build the LLM using the model gateway registered by the composition root."""
     if gateway is None:
         from app.bootstrap.container import get_application_container
@@ -48,9 +54,9 @@ def build_llm(gateway=None):
         gateway = container.model_gateway if container is not None else None
 
     if gateway is None or not gateway.get_model_chain():
-        return _create_raw_llm()
+        return _create_raw_llm(streaming=streaming)
 
     from app.gateway.middleware import GatewayModelWrapper
     from app.gateway.types import ModelRole
 
-    return GatewayModelWrapper(gateway, ModelRole.CHAT)
+    return GatewayModelWrapper(gateway, ModelRole.CHAT, streaming=streaming)

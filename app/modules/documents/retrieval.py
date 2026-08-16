@@ -41,7 +41,7 @@ class QueryRewriter:
         if not self.enabled or not question:
             return [question]
         try:
-            llm = build_llm()
+            llm = build_llm(streaming=False)
             response = await llm.ainvoke(REWRITE_PROMPT.format(question=question))
             text = response.content if hasattr(response, "content") else str(response)
 
@@ -142,7 +142,7 @@ async def _llm_relevance_filter(results: list[dict], question: str, max_check: i
     )
 
     try:
-        llm = build_llm()
+        llm = build_llm(streaming=False)
         response = await llm.ainvoke(RELEVANCE_PROMPT.format(question=question, chunks=chunks_text))
         raw = response.content if hasattr(response, "content") else str(response)
         raw = raw.strip()

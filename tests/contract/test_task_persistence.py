@@ -285,7 +285,7 @@ async def test_v4_resume_endpoint_continues_same_checkpoint(monkeypatch):
         "session_v4",
         "需要审批后继续的任务",
         execute,
-        user_id="anon_v4-test-user",
+        user_id="10000",
     )
 
     for _ in range(100):
@@ -300,7 +300,7 @@ async def test_v4_resume_endpoint_continues_same_checkpoint(monkeypatch):
         TaskResumeRequest(taskId=task_id, action="approved"),
         Request({
             "type": "http",
-            "headers": [(b"x-anonymous-id", b"v4-test-user")],
+            "headers": [],
             "app": test_app,
         }),
     )
@@ -467,11 +467,9 @@ def test_v2_chat_creates_background_task_and_status_is_queryable(monkeypatch):
 
     try:
         with TestClient(test_app) as client:
-            headers = {"X-Anonymous-Id": "v2-test-user"}
             response = client.post(
                 "/api/v1/chat",
                 json={"message": "请完成一份需要多个专家协作的复杂研究报告"},
-                headers=headers,
             )
             match = re.search(r"task_[0-9a-f]{12}", response.text)
             assert match is not None
@@ -480,14 +478,12 @@ def test_v2_chat_creates_background_task_and_status_is_queryable(monkeypatch):
             status_response = client.post(
                 "/api/v1/agent/task/status",
                 json={"taskId": task_id},
-                headers=headers,
             )
             assert status_response.json()["data"]["status"] == TaskStatus.EXECUTING.value
 
             cancel_response = client.post(
                 "/api/v1/agent/task/cancel",
                 json={"taskId": task_id},
-                headers=headers,
             )
             assert cancel_response.json()["code"] == 200
 
@@ -495,7 +491,6 @@ def test_v2_chat_creates_background_task_and_status_is_queryable(monkeypatch):
                 status_response = client.post(
                     "/api/v1/agent/task/status",
                     json={"taskId": task_id},
-                    headers=headers,
                 )
                 if status_response.json()["data"]["status"] == TaskStatus.CANCELLED.value:
                     break

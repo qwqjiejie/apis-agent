@@ -10,10 +10,15 @@ logger = logging.getLogger("apis")
 COLLECTION_NAME = "file_chunks"
 
 FIELD_ID = "id"
+FIELD_DOC_ID = "doc_id"
 FIELD_FILE_ID = "file_id"
 FIELD_CHUNK_IDX = "chunk_idx"
 FIELD_TEXT = "text"
 FIELD_VECTOR = "vector"
+FIELD_FILE_NAME = "file_name"
+FIELD_ENABLED = "enabled"
+FIELD_UPLOADED_AT = "uploaded_at"
+FIELD_EMBEDDING_MODEL_VERSION = "embedding_model_version"
 
 
 class VectorStore:
@@ -99,17 +104,34 @@ class VectorStore:
     def ready(self) -> bool:
         return self._ready
 
-    def insert_chunks(self, file_id: str, chunks: list[str], vectors: list[list[float]]) -> int:
+    def insert_chunks(
+        self,
+        file_id: str,
+        chunks: list[str],
+        vectors: list[list[float]],
+        *,
+        file_name: str = "",
+        uploaded_at: str = "",
+        enabled: bool = False,
+        embedding_model_version: str = "",
+        start_chunk_idx: int = 0,
+    ) -> int:
         if not self._ready:
             return 0
         data = []
         for i, (chunk, vec) in enumerate(zip(chunks, vectors)):
+            chunk_idx = start_chunk_idx + i
             data.append({
-                "id": f"{file_id}_{i}",
+                "id": f"{file_id}_{chunk_idx}",
                 "vector": vec,
+                FIELD_DOC_ID: file_id,
                 FIELD_FILE_ID: file_id,
-                FIELD_CHUNK_IDX: i,
+                FIELD_CHUNK_IDX: chunk_idx,
                 FIELD_TEXT: chunk[:2000],
+                FIELD_FILE_NAME: file_name,
+                FIELD_ENABLED: enabled,
+                FIELD_UPLOADED_AT: uploaded_at,
+                FIELD_EMBEDDING_MODEL_VERSION: embedding_model_version,
             })
         try:
             retry_sync(
@@ -125,35 +147,79 @@ class VectorStore:
             logger.error(f"Milvus 写入失败: {e}")
             return 0
 
-    def search(self, query_vector: list[float], top_k: int = 5) -> list[dict]:
+    def search(
+        self,
+        query_vector: list[float],
+        top_k: int = 5,
+        *,
+        file_ids: list[str] | None = None,
+        expr: str = "",
+    ) -> list[dict]:
         if not self._ready:
             return []
         try:
             self._client.load_collection(COLLECTION_NAME)
+            filter_expr = expr
+            if file_ids is not None:
+                if not file_ids:
+                    return []
+                quoted = ", ".join(f'"{item}"' for item in file_ids)
+                filter_expr = f"{FIELD_FILE_ID} in [{quoted}]"
             results = self._client.search(
                 collection_name=COLLECTION_NAME,
                 data=[query_vector],
                 limit=top_k,
-                output_fields=[FIELD_FILE_ID, FIELD_TEXT, FIELD_CHUNK_IDX],
+                filter=filter_expr or None,
+                output_fields=[
+                    FIELD_DOC_ID,
+                    FIELD_FILE_ID,
+                    FIELD_TEXT,
+                    FIELD_CHUNK_IDX,
+                    FIELD_FILE_NAME,
+                    FIELD_EMBEDDING_MODEL_VERSION,
+                ],
             )
             if not results or not results[0]:
                 return []
             return [
-                {"text": r["entity"].get(FIELD_TEXT, ""), "file_id": r["entity"].get(FIELD_FILE_ID, ""),
-                 "score": r["distance"], "chunk_idx": r["entity"].get(FIELD_CHUNK_IDX, 0)}
+                {
+                    "text": r["entity"].get(FIELD_TEXT, ""),
+                    "doc_id": r["entity"].get(FIELD_DOC_ID, "") or r["entity"].get(FIELD_FILE_ID, ""),
+                    "file_id": r["entity"].get(FIELD_FILE_ID, ""),
+                    "file_name": r["entity"].get(FIELD_FILE_NAME, ""),
+                    "score": r["distance"],
+                    "chunk_idx": r["entity"].get(FIELD_CHUNK_IDX, 0),
+                    "embedding_model_version": r["entity"].get(FIELD_EMBEDDING_MODEL_VERSION, ""),
+                }
                 for r in results[0]
             ]
         except Exception as e:
             logger.error(f"Milvus 搜索失败: {e}")
             return []
 
-    def delete_by_file(self, file_id: str):
+    def delete_by_file(self, file_id: str) -> bool:
         if not self._ready:
-            return
+            return False
         try:
             self._client.delete(collection_name=COLLECTION_NAME, filter=f'{FIELD_FILE_ID} == "{file_id}"')
+            return True
         except Exception as e:
             logger.error(f"Milvus 删除失败: {e}")
+            return False
+
+    def count_by_file(self, file_id: str) -> int:
+        if not self._ready:
+            return 0
+        try:
+            rows = self._client.query(
+                collection_name=COLLECTION_NAME,
+                filter=f'{FIELD_FILE_ID} == "{file_id}"',
+                output_fields=[FIELD_ID],
+            )
+            return len(rows or [])
+        except Exception as e:
+            logger.error(f"Milvus 查询向量数量失败: {e}")
+            return 0
 
     def close(self):
         if self._client:

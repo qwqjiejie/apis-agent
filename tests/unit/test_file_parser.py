@@ -1,3 +1,6 @@
+import sys
+from types import SimpleNamespace
+
 from app.modules.documents.parsing import get_file_type, is_supported, parse_file, validate_mime_type
 
 
@@ -151,3 +154,60 @@ class TestParseAdditionalFormats:
         parsed = parse_file(str(path), path.name)
         assert "标题" in parsed
         assert "正文" in parsed
+
+    def test_parse_pdf_returns_markdown(self, monkeypatch, tmp_path):
+        class FakePage:
+            def __init__(self, text):
+                self._text = text
+
+            def extract_text(self):
+                return self._text
+
+        class FakePdf:
+            pages = [FakePage("PDF 内容")]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        monkeypatch.setitem(sys.modules, "pdfplumber", SimpleNamespace(open=lambda _: FakePdf()))
+
+        path = tmp_path / "guide.pdf"
+        path.write_bytes(b"%PDF-1.4")
+        parsed = parse_file(str(path), path.name)
+
+        assert parsed.startswith("# guide")
+        assert "## Page 1" in parsed
+        assert "PDF" in parsed
+
+    def test_parse_pdf_marks_detected_headings(self, monkeypatch, tmp_path):
+        class FakePage:
+            def extract_text(self):
+                return "\n".join([
+                    "面向对象与面向过程 < 6",
+                    "面向对象",
+                    "什么是面向过程？",
+                    "概述: 自顶而下的编程模式",
+                    "正文内容",
+                ])
+
+        class FakePdf:
+            pages = [FakePage()]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+        monkeypatch.setitem(sys.modules, "pdfplumber", SimpleNamespace(open=lambda _: FakePdf()))
+
+        path = tmp_path / "guide.pdf"
+        path.write_bytes(b"%PDF-1.4")
+        parsed = parse_file(str(path), path.name)
+
+        assert "## 面向对象与面向过程" in parsed
+        assert "### 面向对象" in parsed
+        assert "### 什么是面向过程？" in parsed

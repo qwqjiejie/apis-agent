@@ -5,11 +5,10 @@ from unittest.mock import AsyncMock
 from app.api import dependencies as api_dependencies
 from app.api.routes import file as file_routes
 from app.api.routes import session as session_routes
-from app.modules.identity.auth import generate_token
 from app.tool import bash_tool
 
 
-def test_v7_session_detail_and_delete_require_owner(monkeypatch):
+def test_fixed_user_can_access_fixed_owner_session_even_with_forged_headers(monkeypatch):
     test_app = FastAPI()
     test_app.include_router(session_routes.router, prefix="/api/v1")
     deleted = []
@@ -22,7 +21,7 @@ def test_v7_session_detail_and_delete_require_owner(monkeypatch):
     monkeypatch.setattr(
         session_routes.store,
         "get_session_owner",
-        lambda session_id: "user_a",
+        lambda session_id: "10000",
     )
     monkeypatch.setattr(
         session_routes.store,
@@ -30,7 +29,7 @@ def test_v7_session_detail_and_delete_require_owner(monkeypatch):
         lambda session_id: deleted.append(session_id) or True,
     )
 
-    headers = {"Authorization": f"Bearer {generate_token('user_b')}"}
+    headers = {"Authorization": "Bearer forged-user"}
     with TestClient(test_app) as client:
         detail = client.post(
             "/api/v1/session/detail",
@@ -43,9 +42,9 @@ def test_v7_session_detail_and_delete_require_owner(monkeypatch):
             headers=headers,
         )
 
-    assert detail.json()["code"] == 403
-    assert delete.json()["code"] == 403
-    assert deleted == []
+    assert detail.json()["code"] == 200
+    assert delete.json()["code"] == 200
+    assert deleted == ["session_a"]
 
 
 def test_v7_session_list_ignores_forged_body_user_id(monkeypatch):
@@ -58,7 +57,7 @@ def test_v7_session_list_ignores_forged_body_user_id(monkeypatch):
         return [], 0
 
     monkeypatch.setattr(session_routes.store, "list_sessions", list_sessions)
-    headers = {"Authorization": f"Bearer {generate_token('user_b')}"}
+    headers = {"Authorization": "Bearer forged-user"}
     with TestClient(test_app) as client:
         response = client.post(
             "/api/v1/session/list",
@@ -67,10 +66,10 @@ def test_v7_session_list_ignores_forged_body_user_id(monkeypatch):
         )
 
     assert response.json()["code"] == 200
-    assert observed == ["user_b"]
+    assert observed == ["10000"]
 
 
-def test_v7_file_upload_rejects_foreign_conversation(monkeypatch):
+def test_fixed_user_file_upload_ignores_forged_identity_headers(monkeypatch):
     test_app = FastAPI()
     test_app.include_router(file_routes.router, prefix="/api/v1")
     upload = AsyncMock(return_value={"fileId": "never"})
@@ -78,7 +77,7 @@ def test_v7_file_upload_rejects_foreign_conversation(monkeypatch):
     monkeypatch.setattr(
         api_dependencies.store,
         "get_session_owner",
-        lambda session_id: "user_a",
+        lambda session_id: "10000",
     )
 
     with TestClient(test_app) as client:
@@ -86,11 +85,11 @@ def test_v7_file_upload_rejects_foreign_conversation(monkeypatch):
             "/api/v1/file/upload",
             data={"conversationId": "session_a"},
             files={"file": ("test.txt", b"content", "text/plain")},
-            headers={"Authorization": f"Bearer {generate_token('user_b')}"},
+            headers={"Authorization": "Bearer forged-user"},
         )
 
-    assert response.json()["code"] == 403
-    upload.assert_not_awaited()
+    assert response.json()["code"] == 200
+    upload.assert_awaited_once()
 
 
 def test_v7_shell_confirmation_requires_request_owner(monkeypatch):

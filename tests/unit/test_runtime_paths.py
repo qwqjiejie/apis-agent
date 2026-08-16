@@ -27,8 +27,8 @@ def test_runtime_paths_resolve_under_configured_data_dir(tmp_path):
     assert settings.evaluation_results_path == tmp_path / "evaluations"
 
 
-def test_production_requires_stable_secrets(tmp_path):
-    with pytest.raises(ValidationError, match="jwt_secret"):
+def test_production_requires_database_password(tmp_path):
+    with pytest.raises(ValidationError, match="pg_password"):
         build_settings(tmp_path, app_env="production", jwt_secret="", pg_password="")
 
 

@@ -16,11 +16,11 @@ from app.api.routes.chat_routes import router as chat_router
 from app.api.routes.feedback_routes import router as feedback_router
 from app.api.routes.evaluation_routes import router as evaluation_router
 from app.api.routes.gateway_routes import router as gateway_router
+from app.api.routes.rag_routes import router as rag_router
 from app.api.routes.task_routes import router as task_router
 from app.api.routes.session import router as session_router
 from app.api.routes.file import router as file_router
 from app.api.routes.skill_routes import router as skill_router
-from app.api.routes.auth_routes import router as auth_router
 from app.bootstrap.container import (
     ApplicationContainer,
     clear_application_container,
@@ -95,7 +95,8 @@ async def lifespan(app: FastAPI):
     ):
         runtime_dir.mkdir(parents=True, exist_ok=True)
 
-    from app.modules.evaluations.rag_service import rag_evaluation_service
+    from app.modules.evaluations.rag_service import golden_dataset_service, rag_evaluation_service
+    golden_dataset_service.initialize()
     rag_evaluation_service.initialize()
 
     # 1. Model gateway
@@ -141,13 +142,24 @@ async def lifespan(app: FastAPI):
 
     # 3. Document infrastructure
     from app.modules.documents.service import file_service
+    from app.modules.documents.knowledge import rag_knowledge_service
+    from app.modules.documents.schema import ensure_document_schema
     from app.infrastructure.milvus.vector_store import vector_store
 
+    try:
+        await asyncio.to_thread(ensure_document_schema)
+    except Exception as e:
+        logger.warning(f"[main] 文档表兼容迁移失败: {e}")
     vector_store.connect()
     file_service.configure(
         minio_client=container.minio_client,
         db_available=True,
     )
+    rag_knowledge_service.configure(
+        minio_client=container.minio_client,
+        vector_store_instance=vector_store,
+    )
+    await rag_knowledge_service.start()
     container.vector_store = vector_store
     container.file_service = file_service
 
@@ -278,6 +290,7 @@ async def lifespan(app: FastAPI):
     # Graceful shutdown
     await task_executor.shutdown()
     await rag_evaluation_service.shutdown()
+    await rag_knowledge_service.shutdown()
     await hot_reloader.stop()
     await sa_reloader.stop()
     await dead_letter_queue.stop_scanner()
@@ -343,8 +356,8 @@ app.include_router(feedback_router, prefix="/api/v1/agent")
 app.include_router(session_router, prefix="/api/v1")
 app.include_router(file_router, prefix="/api/v1")
 app.include_router(evaluation_router, prefix="/api/v1")
+app.include_router(rag_router, prefix="/api/v1")
 app.include_router(skill_router)
-app.include_router(auth_router)
 
 
 @app.get("/health/live", include_in_schema=False)

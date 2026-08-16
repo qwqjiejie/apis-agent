@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import AsyncIterator
+from typing import Any
 from dataclasses import dataclass
 
 from app.common.langfuse_client import observe
@@ -136,12 +138,66 @@ def _tokenize(text: str) -> set[str]:
 
 
 async def _call_llm(question: str, context: str) -> str:
-    llm = build_llm()
+    llm = build_llm(streaming=False)
     response = await llm.ainvoke(STRICT_RAG_PROMPT.format(question=question, context=context))
     content = response.content if hasattr(response, "content") else response
     if isinstance(content, str):
         return content
     return extract_text_content(content)
+
+
+async def stream_answer_from_document(
+    *,
+    question: str,
+    file_id: str,
+    full_text: str,
+    top_k: int = 5,
+    include_context: bool = False,
+) -> AsyncIterator[dict[str, Any]]:
+    clean_question = question.strip()
+    clean_text = full_text.strip()
+    if not clean_question or not clean_text:
+        yield {"type": "text", "content": UNKNOWN_ANSWER}
+        yield {"type": "complete", "answer": UNKNOWN_ANSWER, "unknown": True, "sources": []}
+        return
+
+    chunks = await _retrieve_chunks(clean_question, file_id, clean_text, top_k=top_k)
+    if not chunks:
+        yield {"type": "text", "content": UNKNOWN_ANSWER}
+        yield {"type": "complete", "answer": UNKNOWN_ANSWER, "unknown": True, "sources": []}
+        return
+
+    context = _format_context(chunks)
+    answer_parts: list[str] = []
+    try:
+        llm = build_llm(streaming=True)
+        async for chunk in llm.astream(STRICT_RAG_PROMPT.format(question=clean_question, context=context)):
+            additional = getattr(chunk, "additional_kwargs", {})
+            reasoning = additional.get("reasoning_content", "") if additional else ""
+            if reasoning:
+                yield {"type": "thinking", "content": reasoning}
+            content = extract_text_content(getattr(chunk, "content", ""))
+            if content:
+                answer_parts.append(content)
+                yield {"type": "text", "content": content}
+    except Exception as exc:
+        answer_parts = [UNKNOWN_ANSWER]
+        yield {"type": "error", "content": str(exc)}
+        yield {"type": "text", "content": UNKNOWN_ANSWER}
+
+    answer = _normalize_answer("".join(answer_parts))
+    unknown = _is_unknown(answer)
+    if unknown:
+        answer = UNKNOWN_ANSWER
+    complete = {
+        "type": "complete",
+        "answer": answer,
+        "unknown": unknown,
+        "sources": [] if unknown else _format_sources(chunks),
+    }
+    if include_context:
+        complete["context"] = context
+    yield complete
 
 
 def _normalize_answer(answer: str) -> str:

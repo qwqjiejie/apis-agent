@@ -25,7 +25,7 @@ is a single-process Python application organized into modular components.
 - **Enhanced RAG**: query rewriting, parallel multi-path retrieval, RRF, dynamic TopK, and LLM relevance filtering
 - **Cross-session memory**: stores semantic memories per user and retrieves relevant historical Q&A for new requests
 - **Skills management**: runtime Skill scanning, database state, zip upload, enable/disable, and deletion
-- **Lightweight identity system**: anonymous identities, JWT registration and login, anonymous-session migration, and session/file/task ownership validation
+- **Fixed user mode**: login and registration are removed; all sessions, files, and tasks belong to `id=10000,name=李富贵`
 - **Observability**: trace IDs, structured runtime status, Langfuse, online metric collection, and deepEval offline evaluation
 - **Hot reload**: rebuilds Triage/Executor and updates runtime container references after tool modules or Specialist definitions change
 
@@ -113,7 +113,7 @@ Triage DeepAgent (container.agent)
 
 1. `POST /api/v1/chat` accepts `message`, `conversationId`, and `fileIds`.
 2. The rate-limit middleware performs sliding-window checks by IP and session, falling back to in-process counters when Redis is unavailable.
-3. The authentication layer derives the user identity from a JWT or `X-Anonymous-Id` and validates ownership of existing sessions.
+3. The identity layer always uses `id=10000,name=李富贵` and validates existing sessions against that fixed user.
 4. The route resolves capability prefixes and injects file IDs, cross-session semantic memory, and completed background task results into the context.
 5. Triage DeepAgent autonomously chooses whether to answer directly, invoke a tool, delegate to a Specialist, or create a background task.
 6. Agent events are converted to SSE events, including `thinking`, `text`, `tool_start`, `tool_end`, `status`, and completion events.
@@ -250,8 +250,6 @@ DATA_DIR=/var/lib/apis-agent
 LLM_API_KEY=sk-your-api-key-here
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_MODEL=gpt-4o
-JWT_SECRET=replace-with-a-long-random-secret
-
 PG_HOST=127.0.0.1
 PG_PORT=5432
 PG_USER=postgres
@@ -266,9 +264,8 @@ REDIS_PASSWORD=
 TAVILY_API_KEY=tvly-your-tavily-key-here
 ```
 
-See `.env.example` for the complete configuration. `LLM_API_KEY` is required. A
-stable, high-entropy `JWT_SECRET` must be set in production, or existing tokens will
-become invalid after the service restarts.
+See `.env.example` for the complete configuration. `LLM_API_KEY` is required.
+The system uses fixed user mode and no longer needs JWT configuration.
 
 ### 3. Initialize Application Tables
 
@@ -341,17 +338,11 @@ endpoints return SSE.
 | POST | `/api/v1/file/exists` | Check whether a file exists for the current user |
 | POST | `/api/v1/file/progress` | Document processing progress over SSE |
 
-### Authentication
+### Identity
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/v1/auth/register` | Register and issue a JWT |
-| POST | `/api/v1/auth/login` | Log in and issue a JWT |
-| POST | `/api/v1/auth/sync` | Migrate anonymous sessions and files to the authenticated user |
-| GET | `/api/v1/auth/me` | Return the current identity and anonymous status |
-
-Identity resolution order: `Authorization: Bearer <token>` -> `X-Anonymous-Id` ->
-request-scoped temporary anonymous ID.
+Login, registration, JWT, and anonymous-user migration endpoints have been removed.
+All user-owned sessions, files, tasks, and RAG data use the fixed user:
+`id=10000,name=李富贵`.
 
 ### Skills
 
@@ -387,7 +378,6 @@ apis-agent/
 |   |       |-- feedback_routes.py # User feedback
 |   |       |-- session.py         # Session endpoints
 |   |       |-- file.py            # File endpoints and processing progress
-|   |       |-- auth_routes.py     # Registration, login, and anonymous data migration
 |   |       `-- skill_routes.py    # Runtime Skills management
 |   |-- agent/
 |   |   |-- agent_factory.py       # Unified DeepAgent factory for Triage/Executor
@@ -397,7 +387,7 @@ apis-agent/
 |   |-- modules/
 |   |   |-- chat/                  # Sessions, titles, feedback, and persistence ports
 |   |   |-- documents/             # Upload, parsing, indexing, retrieval, and GraphRAG
-|   |   |-- identity/              # JWT, users, and anonymous data migration
+|   |   |-- identity/              # Fixed user identity
 |   |   |-- skills/                # Built-in/managed Skill lifecycle
 |   |   `-- tasks/                 # Task context, execution, events, and failure retries
 |   |-- infrastructure/

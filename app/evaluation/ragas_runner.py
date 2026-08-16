@@ -29,6 +29,10 @@ class RagEvaluationSample:
     response: str = ""
     retrieved_contexts: list[str] = field(default_factory=list)
     reference: str = ""
+    reference_contexts: list[str] = field(default_factory=list)
+    difficulty: str = ""
+    category: str = ""
+    question_type: str = ""
     file_id: str = ""
     full_text: str = ""
     source_mode: str = "precomputed"
@@ -65,11 +69,13 @@ def parse_ragas_dataset(payload: Any) -> list[RagEvaluationSample]:
     for index, raw in enumerate(raw_samples, 1):
         if not isinstance(raw, dict):
             raise ValueError(f"第 {index} 条样本必须是对象")
-        question = str(raw.get("user_input") or raw.get("question") or raw.get("input") or "").strip()
+        question = str(
+            raw.get("user_input") or raw.get("question") or raw.get("input") or ""
+        ).strip()
         if not question:
             raise ValueError(f"第 {index} 条样本缺少 user_input/question/input")
         contexts = _non_empty_strings(
-            raw.get("retrieved_contexts", raw.get("retrieval_context")),
+            raw.get("retrieved_contexts", raw.get("retrieval_context", raw.get("contexts"))),
             "retrieved_contexts",
         )
         response = str(raw.get("response") or raw.get("actual_output") or "").strip()
@@ -80,7 +86,18 @@ def parse_ragas_dataset(payload: Any) -> list[RagEvaluationSample]:
                 user_input=question,
                 response=response,
                 retrieved_contexts=contexts,
-                reference=str(raw.get("reference") or raw.get("expected_output") or "").strip(),
+                reference=str(
+                    raw.get("reference")
+                    or raw.get("expected_output")
+                    or raw.get("ground_truth")
+                    or ""
+                ).strip(),
+                reference_contexts=_non_empty_strings(
+                    raw.get("reference_contexts"), "reference_contexts"
+                ),
+                difficulty=str(raw.get("difficulty") or "").strip(),
+                category=str(raw.get("category") or "").strip(),
+                question_type=str(raw.get("question_type") or "").strip(),
                 file_id=str(raw.get("file_id") or "").strip(),
                 full_text=str(raw.get("full_text") or "").strip(),
                 source_mode=source_mode,
@@ -89,7 +106,10 @@ def parse_ragas_dataset(payload: Any) -> list[RagEvaluationSample]:
     return samples
 
 
-async def complete_sample(sample: RagEvaluationSample) -> RagEvaluationSample:
+async def complete_sample(
+    sample: RagEvaluationSample,
+    model_config: dict[str, Any] | None = None,
+) -> RagEvaluationSample:
     """Fill missing retrieval contexts and response through the real RAG path."""
     if not sample.retrieved_contexts:
         if not sample.file_id:
@@ -113,7 +133,12 @@ async def complete_sample(sample: RagEvaluationSample) -> RagEvaluationSample:
         context = "\n\n".join(
             f"[{index}] {text}" for index, text in enumerate(sample.retrieved_contexts, 1)
         )
-        result = await _create_raw_llm().ainvoke(
+        runtime_model = model_config or {}
+        result = await _create_raw_llm(
+            model=runtime_model.get("model"),
+            api_key=runtime_model.get("api_key"),
+            base_url=runtime_model.get("base_url"),
+        ).ainvoke(
             GENERATION_PROMPT.format(question=sample.user_input, context=context)
         )
         content = result.content if hasattr(result, "content") else result
@@ -121,7 +146,7 @@ async def complete_sample(sample: RagEvaluationSample) -> RagEvaluationSample:
     return sample
 
 
-def build_ragas_clients():
+def build_ragas_clients(model_config: dict[str, Any] | None = None):
     from openai import AsyncOpenAI
 
     from app.config.settings import get_settings
@@ -132,14 +157,15 @@ def build_ragas_clients():
     from ragas.llms import llm_factory
 
     settings = get_settings()
+    runtime_model = model_config or {}
     client_options = {
-        "api_key": settings.llm_api_key,
-        "base_url": settings.llm_base_url,
+        "api_key": runtime_model.get("api_key") or settings.llm_api_key,
+        "base_url": runtime_model.get("base_url") or settings.llm_base_url,
         "timeout": settings.external_operation_timeout_seconds,
         "max_retries": settings.external_retry_attempts,
     }
     judge = llm_factory(
-        settings.resolved_ragas_judge_model,
+        runtime_model.get("model") or settings.resolved_ragas_judge_model,
         provider="openai",
         client=AsyncOpenAI(**client_options),
         temperature=0,
@@ -179,6 +205,7 @@ async def evaluate_sample(
     sample: RagEvaluationSample,
     metrics: dict[str, Any],
     threshold: float,
+    selected_metrics: set[str] | None = None,
 ) -> dict:
     calls = {
         "faithfulness": {
@@ -216,8 +243,13 @@ async def evaluate_sample(
             }
         )
 
+    if selected_metrics is None:
+        metric_calls = calls
+    else:
+        metric_calls = {name: kwargs for name, kwargs in calls.items() if name in selected_metrics}
+
     results = {}
-    for name, kwargs in calls.items():
+    for name, kwargs in metric_calls.items():
         try:
             raw_result = await metrics[name].ascore(**kwargs)
             score = float(raw_result.value)

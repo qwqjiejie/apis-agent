@@ -5,13 +5,17 @@ from enum import Enum
 class DocumentStatus(str, Enum):
     """Document processing pipeline states."""
     UPLOADING = "uploading"       # Receiving upload
-    STORING = "storing"           # Storing in MinIO or locally
     PARSING = "parsing"           # Parsing text with PDF/DOCX/OCR support
-    SPLITTING = "splitting"       # Chunking text
-    INDEXING = "indexing"         # Writing to Milvus
+    CHUNKING = "chunking"         # Chunking text
+    EMBEDDING = "embedding"       # Embedding and writing to Milvus
     READY = "ready"               # Processing completed
     FAILED = "failed"             # Processing failed
     SKIPPED = "skipped"           # Skipped as a duplicate
+
+    # Backward-compatible aliases used by the legacy file upload flow.
+    STORING = "uploading"
+    SPLITTING = "chunking"
+    INDEXING = "embedding"
 
 
 def compute_file_hash(data: bytes) -> str:

@@ -1,74 +1,22 @@
 /**
  * API 调用封装
- * 封装所有后端 API 调用，并统一处理登录 token / 匿名 ID 请求头。
+ * 封装所有后端 API 调用。当前系统使用固定用户 10000 / 李富贵，不再携带登录凭据。
  */
 
-const AUTH_STORAGE_KEYS = {
-    token: 'apis_agent_token',
-    user: 'apis_agent_user',
-    anonymousId: 'apis_agent_anonymous_id'
-};
+const FIXED_USER = { userId: '10000', username: '李富贵', isAnonymous: false };
 
 const normalizeBackendUrl = (backendUrl) => (backendUrl || '').replace(/\/$/, '');
 
-const getAnonymousId = () => {
-    let anonymousId = localStorage.getItem(AUTH_STORAGE_KEYS.anonymousId);
-    if (!anonymousId) {
-        if (window.crypto && crypto.randomUUID) {
-            anonymousId = crypto.randomUUID();
-        } else {
-            anonymousId = Date.now().toString(36) + Math.random().toString(36).slice(2);
-        }
-        localStorage.setItem(AUTH_STORAGE_KEYS.anonymousId, anonymousId);
-    }
-    return anonymousId;
-};
-
-const getAuthToken = () => localStorage.getItem(AUTH_STORAGE_KEYS.token) || '';
-
-const getAuthUser = () => {
-    const raw = localStorage.getItem(AUTH_STORAGE_KEYS.user);
-    if (!raw) return null;
-    try {
-        return JSON.parse(raw);
-    } catch (error) {
-        localStorage.removeItem(AUTH_STORAGE_KEYS.user);
-        return null;
-    }
-};
-
-const saveAuthSession = (payload) => {
-    localStorage.setItem(AUTH_STORAGE_KEYS.token, payload.token);
-    localStorage.setItem(AUTH_STORAGE_KEYS.user, JSON.stringify({
-        userId: payload.userId,
-        username: payload.username
-    }));
-};
-
-const clearAuthSession = () => {
-    localStorage.removeItem(AUTH_STORAGE_KEYS.token);
-    localStorage.removeItem(AUTH_STORAGE_KEYS.user);
-};
-
-const getAuthState = () => ({
-    token: getAuthToken(),
-    user: getAuthUser(),
-    anonymousId: getAnonymousId(),
-    isAuthenticated: !!getAuthToken()
-});
-
 const authHeaders = (headers = {}) => {
-    const token = getAuthToken();
-    if (token) {
-        return { ...headers, Authorization: `Bearer ${token}` };
-    }
-    return { ...headers, 'X-Anonymous-Id': getAnonymousId() };
+    return { ...headers };
 };
 
 const jsonHeaders = () => authHeaders({
     'Content-Type': 'application/json',
     'Accept': 'application/json'
 });
+
+const safeArray = (value) => Array.isArray(value) ? value : [];
 
 const parseJsonResponse = async (response, fallbackMessage) => {
     let result = null;
@@ -90,61 +38,8 @@ const parseJsonResponse = async (response, fallbackMessage) => {
     return result;
 };
 
-// ===== 认证接口 =====
-
-const login = async (backendUrl, username, password) => {
-    const baseUrl = normalizeBackendUrl(backendUrl);
-    const response = await fetch(`${baseUrl}/api/v1/auth/login`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-        },
-        body: JSON.stringify({ username, password })
-    });
-    const result = await parseJsonResponse(response, '登录失败');
-    saveAuthSession(result.data);
-    return result.data;
-};
-
-const register = async (backendUrl, username, password) => {
-    const baseUrl = normalizeBackendUrl(backendUrl);
-    const response = await fetch(`${baseUrl}/api/v1/auth/register`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            'Accept': 'application/json'
-        },
-        body: JSON.stringify({ username, password })
-    });
-    const result = await parseJsonResponse(response, '注册失败');
-    saveAuthSession(result.data);
-    return result.data;
-};
-
-const syncAnonymousSessions = async (backendUrl, anonymousId = getAnonymousId()) => {
-    const baseUrl = normalizeBackendUrl(backendUrl);
-    const response = await fetch(`${baseUrl}/api/v1/auth/sync`, {
-        method: 'POST',
-        headers: jsonHeaders(),
-        body: JSON.stringify({ anonymousId })
-    });
-    const result = await parseJsonResponse(response, '同步匿名会话失败');
-    return result.data;
-};
-
 const getCurrentUser = async (backendUrl) => {
-    const baseUrl = normalizeBackendUrl(backendUrl);
-    const response = await fetch(`${baseUrl}/api/v1/auth/me`, {
-        method: 'GET',
-        headers: authHeaders({ 'Accept': 'application/json' })
-    });
-    const result = await parseJsonResponse(response, '获取登录状态失败');
-    return result.data;
-};
-
-const logout = () => {
-    clearAuthSession();
+    return { ...FIXED_USER };
 };
 
 // ===== 通用业务接口 =====
@@ -276,9 +171,14 @@ const uploadFile = async (backendUrl, file) => {
 // 严格文件问答
 const askFile = async (backendUrl, fileId, question, options = {}) => {
     const baseUrl = normalizeBackendUrl(backendUrl);
+    const callbacks = options.callbacks || {};
     const response = await fetch(`${baseUrl}/api/v1/file/ask`, {
         method: 'POST',
-        headers: jsonHeaders(),
+        headers: authHeaders({
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream',
+            'Cache-Control': 'no-cache'
+        }),
         body: JSON.stringify({
             fileId,
             question,
@@ -286,8 +186,71 @@ const askFile = async (backendUrl, fileId, question, options = {}) => {
             returnContext: !!options.returnContext
         })
     });
-    const result = await parseJsonResponse(response, '文件问答失败');
-    return result.data;
+    if (!response.ok) {
+        let errorMsg = `文件问答失败 (${response.status})`;
+        try {
+            const errorBody = await response.json();
+            errorMsg = errorBody?.message || errorMsg;
+        } catch (error) {
+            // Keep default message for non-JSON errors.
+        }
+        throw new Error(errorMsg);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let answer = '';
+    let finalPayload = null;
+
+    const handleData = (dataStr) => {
+        const trimmed = dataStr.trim();
+        if (!trimmed || trimmed === STREAM_TYPES.DONE) return true;
+        const data = JSON.parse(trimmed);
+        if (data.type === STREAM_TYPES.TEXT && data.content) {
+            answer += data.content;
+            callbacks.onText?.(data.content, answer);
+        } else if (data.type === STREAM_TYPES.THINKING && data.content) {
+            callbacks.onThinking?.(data.content);
+        } else if (data.type === STREAM_TYPES.ERROR) {
+            callbacks.onError?.(data.content || '文件问答失败');
+        } else if (data.type === STREAM_TYPES.COMPLETE) {
+            finalPayload = {
+                answer: data.answer || answer || '不知道',
+                sources: safeArray(data.sources),
+                unknown: !!data.unknown,
+                fileId: data.fileId,
+                fileName: data.fileName,
+                question: data.question,
+            };
+            callbacks.onComplete?.(finalPayload);
+        }
+        return false;
+    };
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let lineEndIndex;
+        while ((lineEndIndex = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.substring(0, lineEndIndex);
+            buffer = buffer.substring(lineEndIndex + 1);
+            if (!line.startsWith('data: ')) continue;
+            const shouldStop = handleData(line.slice(6));
+            if (shouldStop) {
+                return finalPayload || { answer: answer || '不知道', sources: [], unknown: !answer };
+            }
+        }
+    }
+
+    if (buffer.trim()) {
+        const cleanBuffer = buffer.replace(/^data:\s*/, '');
+        handleData(cleanBuffer);
+    }
+
+    return finalPayload || { answer: answer || '不知道', sources: [], unknown: !answer };
 };
 
 // ===== RAG 测评接口 =====
@@ -333,6 +296,274 @@ const createRagEvaluation = async (backendUrl, payload) => {
     return result.data;
 };
 
+const loadGoldenDatasets = async (backendUrl) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/datasets`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取黄金数据集失败');
+    return result.data || [];
+};
+
+const uploadGoldenDataset = async (backendUrl, file, name = '') => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const formData = new FormData();
+    formData.append('file', file);
+    if (name) formData.append('name', name);
+    const response = await fetch(`${baseUrl}/api/v1/datasets/upload`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: formData
+    });
+    const result = await parseJsonResponse(response, '上传黄金数据集失败');
+    return result.data;
+};
+
+const previewGoldenDataset = async (backendUrl, datasetId, params = {}) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const query = new URLSearchParams();
+    query.set('limit', params.limit || 20);
+    query.set('offset', params.offset || 0);
+    const response = await fetch(`${baseUrl}/api/v1/datasets/${encodeURIComponent(datasetId)}/preview?${query.toString()}`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '预览黄金数据集失败');
+    return result.data;
+};
+
+const deleteGoldenDataset = async (backendUrl, datasetId) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/datasets/${encodeURIComponent(datasetId)}`, {
+        method: 'DELETE',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '删除黄金数据集失败');
+    return result.data;
+};
+
+const loadEvaluationTasks = async (backendUrl) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取测评任务失败');
+    return result.data || [];
+};
+
+const getEvaluationTaskDetail = async (backendUrl, evaluationId, params = {}) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const query = new URLSearchParams();
+    Object.entries(params).forEach(([key, value]) => {
+        if (value !== undefined && value !== null && value !== '') {
+            query.set(key, value);
+        }
+    });
+    const suffix = query.toString() ? `?${query.toString()}` : '';
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/${encodeURIComponent(evaluationId)}${suffix}`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取测评详情失败');
+    return result.data;
+};
+
+const createEvaluationTask = async (backendUrl, payload) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations`, {
+        method: 'POST',
+        headers: jsonHeaders(),
+        body: JSON.stringify(payload)
+    });
+    const result = await parseJsonResponse(response, '创建测评任务失败');
+    return result.data;
+};
+
+const deleteEvaluationTask = async (backendUrl, evaluationId) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/evaluations/${encodeURIComponent(evaluationId)}`, {
+        method: 'DELETE',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '删除测评任务失败');
+    return result.data;
+};
+
+const getEvaluationReportUrl = (backendUrl, evaluationId, format = 'pdf') => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    return `${baseUrl}/api/v1/evaluations/${encodeURIComponent(evaluationId)}/report/export?format=${encodeURIComponent(format)}`;
+};
+
+// ===== RAG 知识库接口 =====
+
+const loadRagDocuments = async (backendUrl, params = {}) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const query = new URLSearchParams();
+    query.set('pageNum', params.pageNum || 1);
+    query.set('pageSize', params.pageSize || 20);
+    if (params.keyword) query.set('keyword', params.keyword);
+    if (params.status) query.set('status', params.status);
+    if (params.enabled !== undefined && params.enabled !== '') query.set('enabled', params.enabled);
+    if (params.sortBy) query.set('sortBy', params.sortBy);
+    if (params.sortOrder) query.set('sortOrder', params.sortOrder);
+    if (params.includeVectorCount) query.set('includeVectorCount', 'true');
+    const response = await fetch(`${baseUrl}/api/v1/rag/documents?${query.toString()}`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取文档列表失败');
+    const data = result.data || {};
+    const records = safeArray(data.records || (Array.isArray(data) ? data : []));
+    return {
+        ...data,
+        records,
+        total: Number(data.total ?? records.length),
+        current: Number(data.current ?? params.pageNum ?? 1),
+        size: Number(data.size ?? params.pageSize ?? 20)
+    };
+};
+
+const uploadRagDocument = async (backendUrl, file, metadata = {}) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const formData = new FormData();
+    formData.append('file', file);
+    if (metadata.title) formData.append('title', metadata.title);
+    if (metadata.tags) formData.append('tags', metadata.tags);
+    const response = await fetch(`${baseUrl}/api/v1/rag/documents`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: formData
+    });
+    const result = await parseJsonResponse(response, '上传知识库文档失败');
+    return result.data;
+};
+
+const updateRagDocumentStatus = async (backendUrl, docIds, enabled) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const first = Array.isArray(docIds) ? docIds[0] : docIds;
+    const response = await fetch(`${baseUrl}/api/v1/rag/documents/${encodeURIComponent(first)}/status`, {
+        method: 'PATCH',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ docIds: Array.isArray(docIds) ? docIds : [docIds], enabled })
+    });
+    const result = await parseJsonResponse(response, '更新文档启用状态失败');
+    return result.data;
+};
+
+const deleteRagDocuments = async (backendUrl, docIds) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const ids = Array.isArray(docIds) ? docIds : [docIds];
+    const response = await fetch(`${baseUrl}/api/v1/rag/documents`, {
+        method: 'DELETE',
+        headers: jsonHeaders(),
+        body: JSON.stringify({ docIds: ids })
+    });
+    const result = await parseJsonResponse(response, '删除文档失败');
+    return result.data;
+};
+
+const retryRagDocument = async (backendUrl, docId) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/rag/documents/${encodeURIComponent(docId)}/retry`, {
+        method: 'POST',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '重试文档处理失败');
+    return result.data;
+};
+
+const askRagKnowledge = async (backendUrl, payload) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const { callbacks = {}, ...requestPayload } = payload;
+    const response = await fetch(`${baseUrl}/api/v1/rag/chat`, {
+        method: 'POST',
+        headers: authHeaders({
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream',
+            'Cache-Control': 'no-cache'
+        }),
+        body: JSON.stringify(requestPayload)
+    });
+    if (!response.ok) {
+        let errorMsg = `资料查询失败 (${response.status})`;
+        try {
+            const errorBody = await response.json();
+            errorMsg = errorBody?.message || errorMsg;
+        } catch (error) {
+            // Keep the default message when the stream endpoint does not return JSON.
+        }
+        throw new Error(errorMsg);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let answer = '';
+    let finalPayload = null;
+
+    const handleData = (dataStr) => {
+        const trimmed = dataStr.trim();
+        if (!trimmed || trimmed === STREAM_TYPES.DONE) return true;
+        const data = JSON.parse(trimmed);
+        if (data.type === STREAM_TYPES.TEXT && data.content) {
+            answer += data.content;
+            callbacks.onText?.(data.content, answer);
+        } else if (data.type === STREAM_TYPES.THINKING && data.content) {
+            callbacks.onThinking?.(data.content);
+        } else if (data.type === STREAM_TYPES.ERROR) {
+            callbacks.onError?.(data.content || '资料查询失败');
+        } else if (data.type === STREAM_TYPES.COMPLETE) {
+            finalPayload = {
+                answer: data.answer || answer || '当前知识库中未找到相关内容',
+                sources: safeArray(data.sources),
+                unknown: !!data.unknown,
+            };
+            callbacks.onComplete?.(finalPayload);
+        }
+        return false;
+    };
+
+    while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        let lineEndIndex;
+        while ((lineEndIndex = buffer.indexOf('\n')) !== -1) {
+            const line = buffer.substring(0, lineEndIndex);
+            buffer = buffer.substring(lineEndIndex + 1);
+            if (!line.startsWith('data: ')) continue;
+            const shouldStop = handleData(line.slice(6));
+            if (shouldStop) {
+                return finalPayload || { answer: answer || '当前知识库中未找到相关内容', sources: [], unknown: !answer };
+            }
+        }
+    }
+
+    if (buffer.trim()) {
+        const cleanBuffer = buffer.replace(/^data:\s*/, '');
+        handleData(cleanBuffer);
+    }
+
+    return finalPayload || { answer: answer || '当前知识库中未找到相关内容', sources: [], unknown: !answer };
+};
+
+const loadRagTasks = async (backendUrl) => {
+    const baseUrl = normalizeBackendUrl(backendUrl);
+    const response = await fetch(`${baseUrl}/api/v1/rag/tasks`, {
+        method: 'GET',
+        headers: authHeaders({ 'Accept': 'application/json' })
+    });
+    const result = await parseJsonResponse(response, '获取 RAG 任务失败');
+    const data = result.data;
+    if (Array.isArray(data)) return data;
+    if (Array.isArray(data?.records)) return data.records;
+    if (Array.isArray(data?.tasks)) return data.tasks;
+    return [];
+};
+
 // 能力前缀映射（前端根据选中Agent拼接前缀到用户消息前）
 const CAPABILITY_PREFIX_MAP = {
     'chat': '',
@@ -374,15 +605,7 @@ const stopStream = async (backendUrl, conversationId) => {
 
 // 导出 API 函数（用于非模块化环境）
 window.APP_API = {
-    getAnonymousId,
-    getAuthState,
-    getAuthToken,
-    getAuthUser,
     authHeaders,
-    login,
-    register,
-    logout,
-    syncAnonymousSessions,
     getCurrentUser,
     testConnection,
     createSession,
@@ -395,6 +618,22 @@ window.APP_API = {
     getRagEvaluationMetadata,
     getRagEvaluationDetail,
     createRagEvaluation,
+    loadGoldenDatasets,
+    uploadGoldenDataset,
+    previewGoldenDataset,
+    deleteGoldenDataset,
+    loadEvaluationTasks,
+    getEvaluationTaskDetail,
+    createEvaluationTask,
+    deleteEvaluationTask,
+    getEvaluationReportUrl,
+    loadRagDocuments,
+    uploadRagDocument,
+    updateRagDocumentStatus,
+    deleteRagDocuments,
+    retryRagDocument,
+    askRagKnowledge,
+    loadRagTasks,
     getStreamChatUrl,
     buildPrefixedMessage,
     stopStream

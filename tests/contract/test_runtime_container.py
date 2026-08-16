@@ -1,3 +1,4 @@
+import importlib
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -56,6 +57,26 @@ async def test_build_llm_uses_the_registered_runtime_gateway():
         clear_application_container(container)
 
     assert get_application_container(required=False) is None
+
+
+@pytest.mark.asyncio
+async def test_build_llm_can_disable_streaming_for_invoke_calls():
+    gateway = ModelGateway()
+    raw = build_llm(gateway=None, streaming=False)
+    assert getattr(raw, "streaming", None) is False
+
+    await gateway.register(
+        "runtime-model",
+        raw.model_copy(update={"streaming": True}),
+        is_primary=True,
+    )
+
+    wrapper = build_llm(gateway=gateway, streaming=False)
+    assert isinstance(wrapper, GatewayModelWrapper)
+    assert wrapper._streaming is False
+    target, _ = wrapper._prepare_model(gateway.get_model_chain()[0][1], {})
+    assert getattr(target, "streaming", None) is False
+    assert getattr(gateway.get_model_chain()[0][1], "streaming", None) is True
 
 
 @pytest.mark.asyncio
@@ -225,7 +246,6 @@ def test_task_stream_preserves_sse_event_contract():
         response = client.post(
             "/api/v1/agent/task/stream",
             json={"taskId": "task_contract"},
-            headers={"X-Anonymous-Id": "sse-contract"},
         )
 
     data = [

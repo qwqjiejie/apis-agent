@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>蜂巢智能</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌱</text></svg>">
-    <link rel="stylesheet" href="css/style.css">
+    <link rel="stylesheet" href="css/style.css?v=20260815-rag-eval-list-1">
     <!-- Vue 3 CDN -->
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
     <!-- Marked.js for Markdown rendering -->
@@ -20,93 +20,7 @@
 </head>
 <body>
     <div id="app">
-        <div v-if="!authReady" class="auth-loading">
-            <div class="auth-loading-mark">
-                <i class="fas fa-seedling"></i>
-            </div>
-        </div>
-
-        <div v-else-if="!isAuthenticated" class="auth-shell">
-            <div class="auth-brand-panel">
-                <div class="auth-logo-orbit">
-                    <img src="img/logo.png" alt="蜂巢智能" class="auth-logo-image">
-                </div>
-                <div class="auth-brand-copy">
-                    <p class="auth-kicker">APIs Agent Runtime</p>
-                    <h1>蜂巢智能</h1>
-                    <p>登录后继续你的会话、文件、任务和长期记忆。</p>
-                </div>
-            </div>
-
-            <form class="auth-card" @submit.prevent="submitAuth">
-                <div class="auth-tabs">
-                    <button type="button"
-                            :class="['auth-tab', { active: authMode === 'login' }]"
-                            @click="switchAuthMode('login')">
-                        登录
-                    </button>
-                    <button type="button"
-                            :class="['auth-tab', { active: authMode === 'register' }]"
-                            @click="switchAuthMode('register')">
-                        注册
-                    </button>
-                </div>
-
-                <div class="auth-heading">
-                    <h2>{{ authTitle }}</h2>
-                    <p>{{ authSubtitle }}</p>
-                </div>
-
-                <label class="auth-field">
-                    <span>用户名</span>
-                    <div class="auth-input-wrap">
-                        <i class="fas fa-user"></i>
-                        <input v-model.trim="authForm.username"
-                               type="text"
-                               autocomplete="username"
-                               placeholder="输入用户名">
-                    </div>
-                </label>
-
-                <label class="auth-field">
-                    <span>密码</span>
-                    <div class="auth-input-wrap">
-                        <i class="fas fa-lock"></i>
-                        <input v-model="authForm.password"
-                               :type="showPassword ? 'text' : 'password'"
-                               :autocomplete="authMode === 'login' ? 'current-password' : 'new-password'"
-                               placeholder="输入密码">
-                        <button type="button" class="auth-eye" @click="showPassword = !showPassword">
-                            <i :class="['fas', showPassword ? 'fa-eye-slash' : 'fa-eye']"></i>
-                        </button>
-                    </div>
-                </label>
-
-                <label v-if="authMode === 'register'" class="auth-field">
-                    <span>确认密码</span>
-                    <div class="auth-input-wrap">
-                        <i class="fas fa-shield-halved"></i>
-                        <input v-model="authForm.confirmPassword"
-                               :type="showPassword ? 'text' : 'password'"
-                               autocomplete="new-password"
-                               placeholder="再次输入密码">
-                    </div>
-                </label>
-
-                <div v-if="authError" class="auth-error">
-                    <i class="fas fa-circle-exclamation"></i>
-                    <span>{{ authError }}</span>
-                </div>
-
-                <button class="auth-submit" type="submit" :disabled="authLoading">
-                    <i v-if="authLoading" class="fas fa-spinner fa-spin"></i>
-                    <i v-else class="fas fa-arrow-right"></i>
-                    <span>{{ authLoading ? '处理中...' : authSubmitLabel }}</span>
-                </button>
-            </form>
-        </div>
-
-        <div v-else class="container">
+        <div class="container">
             <!-- 左侧会话列表 -->
             <div class="sidebar">
                 <div class="sidebar-header">
@@ -117,12 +31,9 @@
                     <div class="user-panel">
                         <div class="user-avatar">{{ userInitial }}</div>
                         <div class="user-meta">
-                            <span>{{ authUser?.username || '已登录用户' }}</span>
-                            <small>账号已登录</small>
+                            <span>{{ userDisplayName }}</span>
+                            <small>ID {{ userDisplayId }}</small>
                         </div>
-                        <button class="logout-btn" @click="logout" title="退出登录">
-                            <i class="fas fa-right-from-bracket"></i>
-                        </button>
                     </div>
                     <nav class="workspace-nav" aria-label="工作区导航">
                         <button :class="['workspace-nav-item', { active: workspaceMode === 'chat' }]"
@@ -132,8 +43,8 @@
                         </button>
                         <button :class="['workspace-nav-item', { active: workspaceMode === 'evaluations' }]"
                                 @click="switchWorkspace('evaluations')">
-                            <i class="fas fa-chart-line"></i>
-                            <span>RAG 测评</span>
+                            <i class="fas fa-database"></i>
+                            <span>RAG</span>
                         </button>
                     </nav>
                     <button v-if="workspaceMode === 'chat'" class="new-chat-btn" @click="createNewChat">
@@ -152,22 +63,22 @@
                     </div>
                 </div>
                 <div v-else class="evaluation-sidebar">
-                    <p class="evaluation-sidebar-label">运行概览</p>
+                    <p class="evaluation-sidebar-label">知识库概览</p>
                     <div class="evaluation-sidebar-stat">
-                        <strong>{{ evaluationRuns.length }}</strong>
-                        <span>全部测评</span>
+                        <strong>{{ ragDocumentsTotal }}</strong>
+                        <span>全部文档</span>
                     </div>
                     <div class="evaluation-sidebar-stat">
-                        <strong>{{ completedEvaluationCount }}</strong>
-                        <span>已完成</span>
+                        <strong>{{ readyRagDocumentCount }}</strong>
+                        <span>处理就绪</span>
                     </div>
                     <div class="evaluation-sidebar-stat">
-                        <strong>{{ runningEvaluationCount }}</strong>
-                        <span>运行中</span>
+                        <strong>{{ enabledRagDocumentCount }}</strong>
+                        <span>已启用</span>
                     </div>
                     <div class="evaluation-sidebar-note">
                         <i class="fas fa-circle-info"></i>
-                        <span>阶段分数用于定位问题，指标详情给出对应优化路线。</span>
+                        <span>新上传文档默认禁用，管理员启用后才会进入资料查询。</span>
                     </div>
                 </div>
                 <div class="sidebar-footer">
@@ -391,8 +302,7 @@
                         <!-- 输入框 -->
                         <textarea v-model="inputMessage"
                                   :placeholder="selectedAgent === 'file' && selectedFile ? '文件问答模式... (删除文件可切换回对话助手)' : '输入消息... (支持 Markdown，Shift+Enter 换行)'"
-                                  @keydown.enter.exact.prevent="onEnterKey($event)"
-                                  @keydown.enter.shift.exact.prevent="inputMessage += '\n'"
+                                  @keydown="handleMessageKeydown"
                                   rows="1"
                                   ref="textareaInput"></textarea>
 
@@ -407,239 +317,473 @@
                 </div>
             </div>
 
-            <main v-else class="evaluation-main">
-                <header class="evaluation-header">
-                    <div>
-                        <button v-if="selectedEvaluation" class="evaluation-back" @click="closeEvaluationDetail">
-                            <i class="fas fa-arrow-left"></i>
-                            <span>返回测评列表</span>
-                        </button>
-                        <p class="evaluation-kicker">RAG QUALITY WORKBENCH</p>
-                        <h1>{{ selectedEvaluation ? selectedEvaluation.name : 'RAG 测评' }}</h1>
-                        <p>{{ selectedEvaluation ? '查看本次运行的链路表现、指标含义与优化方向' : '用一致的数据与裁判，定位检索、排序和生成链路的问题' }}</p>
+            <main v-else class="evaluation-main rag-main">
+                <header class="evaluation-header rag-header">
+                    <div class="rag-title-block">
+                        <p class="evaluation-kicker">RAG KNOWLEDGE BASE</p>
+                        <h1>RAG</h1>
+                        <p>管理知识库文档、资料查询和 RAGAS 测评任务。</p>
+                    </div>
+                    <div class="rag-hero-metrics">
+                        <div>
+                            <span>文档</span>
+                            <strong>{{ ragDocumentsTotal }}</strong>
+                        </div>
+                        <div>
+                            <span>Ready</span>
+                            <strong>{{ readyRagDocumentCount }}</strong>
+                        </div>
+                        <div>
+                            <span>Enabled</span>
+                            <strong>{{ enabledRagDocumentCount }}</strong>
+                        </div>
                     </div>
                     <div class="evaluation-header-actions">
-                        <button class="icon-command" @click="refreshEvaluations" title="刷新测评状态">
-                            <i :class="['fas', 'fa-rotate', { 'fa-spin': evaluationLoading }]"></i>
-                        </button>
-                        <button class="evaluation-create-btn" @click="openEvaluationCreate">
-                            <i class="fas fa-plus"></i>
-                            <span>创建测评</span>
+                        <button class="icon-command" @click="refreshRag" title="刷新 RAG 状态">
+                            <i :class="['fas', 'fa-rotate', { 'fa-spin': ragDocumentsLoading || evaluationLoading || goldenDatasetsLoading }]"></i>
                         </button>
                     </div>
                 </header>
 
-                <section v-if="!selectedEvaluation" class="evaluation-list-view">
-                    <div class="evaluation-list-toolbar">
-                        <div class="evaluation-list-title">
-                            <h2>测评记录</h2>
-                            <span>{{ evaluationRuns.length }} 次运行</span>
-                        </div>
-                        <div class="evaluation-legend">
-                            <span><i class="status-dot completed"></i>已完成</span>
-                            <span><i class="status-dot running"></i>运行中</span>
-                            <span><i class="status-dot failed"></i>失败</span>
-                        </div>
-                    </div>
+                <div class="rag-tabs">
+                    <button :class="{ active: ragTab === 'documents' }" @click="switchRagTab('documents')">
+                        <i class="fas fa-folder-tree"></i><span>文档管理</span>
+                    </button>
+                    <button :class="{ active: ragTab === 'query' }" @click="switchRagTab('query')">
+                        <i class="fas fa-comments"></i><span>资料查询</span>
+                    </button>
+                    <button :class="{ active: ragTab === 'evaluations' }" @click="switchRagTab('evaluations')">
+                        <i class="fas fa-chart-line"></i><span>测评管理</span>
+                    </button>
+                </div>
 
-                    <div v-if="evaluationLoading && evaluationRuns.length === 0" class="evaluation-loading-state">
+                <section v-if="ragTab === 'documents'" class="rag-documents-view">
+                    <section class="rag-command-panel">
+                        <input ref="ragDocumentInput" type="file" accept=".pdf,.doc,.docx,.md,.markdown,.txt,.html,.htm"
+                               @change="handleRagUploadFile" hidden>
+
+                        <div class="rag-filter-bar">
+                            <div class="rag-search">
+                                <i class="fas fa-magnifying-glass"></i>
+                                <input v-model.trim="ragFilters.keyword" @keyup="handleRagFilterKeyup" placeholder="搜索文件名、标题或标签">
+                            </div>
+                            <select v-model="ragFilters.status" @change="loadRagDocuments">
+                                <option value="">全部状态</option>
+                                <option value="uploading">上传中</option>
+                                <option value="parsing">解析中</option>
+                                <option value="chunking">分块中</option>
+                                <option value="embedding">向量写入</option>
+                                <option value="ready">就绪</option>
+                                <option value="failed">失败</option>
+                            </select>
+                            <select v-model="ragFilters.enabled" @change="loadRagDocuments">
+                                <option value="">全部启用</option>
+                                <option value="true">已启用</option>
+                                <option value="false">未启用</option>
+                            </select>
+                            <button class="evaluation-secondary-btn" @click="loadRagDocuments">筛选</button>
+                        </div>
+
+                        <div class="rag-bulk-bar">
+                            <button class="evaluation-create-btn rag-add-doc-btn" :disabled="ragUploading"
+                                    @click="$refs.ragDocumentInput.click()">
+                                <i :class="['fas', ragUploading ? 'fa-spinner fa-spin' : 'fa-file-circle-plus']"></i>
+                                <span>{{ ragUploading ? '添加中' : '添加文档' }}</span>
+                            </button>
+                            <label class="rag-check-cell">
+                                <input type="checkbox" :checked="allRagDocumentsSelected" @change="toggleAllRagDocuments">
+                                <span>{{ safeRagSelectedDocIds.length }} 已选</span>
+                            </label>
+                            <button class="evaluation-secondary-btn" :disabled="selectedReadyDocIds.length === 0"
+                                    @click="setRagDocumentsEnabled(selectedReadyDocIds, true)">批量启用</button>
+                            <button class="evaluation-secondary-btn" :disabled="selectedReadyDocIds.length === 0"
+                                    @click="setRagDocumentsEnabled(selectedReadyDocIds, false)">批量禁用</button>
+                            <button class="evaluation-secondary-btn danger" :disabled="safeRagSelectedDocIds.length === 0"
+                                    @click="confirmDeleteRagDocuments(safeRagSelectedDocIds)">批量删除</button>
+                        </div>
+                    </section>
+
+                    <div v-if="ragDocumentsLoading && safeRagDocuments.length === 0" class="evaluation-loading-state">
                         <i class="fas fa-spinner fa-spin"></i>
-                        <span>正在读取测评记录</span>
+                        <span>正在读取知识库文档</span>
                     </div>
-
-                    <div v-else-if="evaluationRuns.length === 0" class="evaluation-empty-state">
-                        <div class="evaluation-empty-mark"><i class="fas fa-chart-column"></i></div>
-                        <h2>还没有测评记录</h2>
-                        <p>上传一份 JSON 数据集，创建第一条可追踪的 RAG 质量基线。</p>
-                        <button class="evaluation-create-btn" @click="openEvaluationCreate">
-                            <i class="fas fa-plus"></i>
-                            <span>创建测评</span>
-                        </button>
+                    <div v-else-if="safeRagDocuments.length === 0" class="evaluation-empty-state">
+                        <div class="evaluation-empty-mark"><i class="fas fa-folder-open"></i></div>
+                        <h2>知识库还是空的</h2>
+                        <p>上传文档后会立即返回，解析、分块和向量写入在后台继续执行。</p>
                     </div>
-
-                    <div v-else class="evaluation-table-wrap">
-                        <table class="evaluation-table">
+                    <div v-else class="evaluation-table-wrap rag-table-wrap">
+                        <table class="evaluation-table rag-doc-table">
                             <thead>
                                 <tr>
-                                    <th>测评</th>
-                                    <th>数据集</th>
-                                    <th>模型组合</th>
-                                    <th>阶段表现</th>
-                                    <th>综合分</th>
-                                    <th>状态</th>
+                                    <th></th>
+                                    <th>文档</th>
+                                    <th>类型/大小</th>
+                                    <th>处理状态</th>
+                                    <th>分块/向量</th>
+                                    <th>启用</th>
+                                    <th>操作</th>
                                 </tr>
                             </thead>
                             <tbody>
-                                <tr v-for="run in evaluationRuns" :key="run.id" @click="openEvaluationDetail(run.id)">
+                                <tr v-for="doc in safeRagDocuments" :key="doc.docId">
                                     <td>
-                                        <strong>{{ run.name }}</strong>
-                                        <small>{{ formatEvaluationDate(run.createdAt) }}</small>
+                                        <input type="checkbox" :checked="safeRagSelectedDocIds.includes(doc.docId)"
+                                               @change="toggleRagDocumentSelection(doc.docId)">
                                     </td>
                                     <td>
-                                        <span>{{ run.dataset.name }}</span>
-                                        <small>{{ run.dataset.sampleCount }} 条 · {{ run.dataset.referenceCount }} 条含参考答案</small>
+                                        <strong>{{ doc.title || doc.fileName }}</strong>
+                                        <small>{{ doc.fileName }} · {{ formatEvaluationDate(doc.createdAt) }}</small>
+                                        <small v-if="doc.tags">{{ doc.tags }}</small>
                                     </td>
                                     <td>
-                                        <span>{{ run.models.main.model }}</span>
-                                        <small>Judge · {{ run.models.judge.model }}</small>
+                                        <span>{{ doc.fileType }}</span>
+                                        <small>{{ formatFileSize(doc.fileSize) }}</small>
                                     </td>
                                     <td>
-                                        <div class="mini-stage-track">
-                                            <span v-for="stage in run.stages" :key="stage.id"
-                                                  :class="stage.status"
-                                                  :style="{ height: stageHeight(stage.score) }"
-                                                  :title="stage.label + ': ' + formatScore(stage.score)"></span>
-                                        </div>
-                                    </td>
-                                    <td><strong class="evaluation-score">{{ formatScore(run.overallScore) }}</strong></td>
-                                    <td>
-                                        <span :class="['evaluation-status', run.status]">
-                                            <i :class="statusIcon(run.status)"></i>
-                                            {{ statusLabel(run.status) }}
+                                        <span :class="['evaluation-status', doc.processingStatus]">
+                                            <i :class="ragStatusIcon(doc.processingStatus)"></i>
+                                            {{ ragStatusLabel(doc.processingStatus) }}
                                         </span>
-                                        <small v-if="run.status === 'running' || run.status === 'queued'">{{ run.progress }}%</small>
+                                        <small v-if="doc.errorMsg">{{ doc.errorMsg }}</small>
+                                    </td>
+                                    <td>
+                                        <span>{{ doc.chunkCount }} chunks</span>
+                                        <small>{{ doc.vectorCount }} vectors · {{ doc.vectorSyncStatus }}</small>
+                                    </td>
+                                    <td>
+                                        <label :class="['rag-switch', { disabled: doc.processingStatus !== 'ready' }]">
+                                            <input type="checkbox" :checked="doc.enabled" :disabled="doc.processingStatus !== 'ready'"
+                                                   @change="setRagDocumentsEnabled(doc.docId, $event.target.checked)">
+                                            <span></span>
+                                        </label>
+                                    </td>
+                                    <td>
+                                        <div class="rag-row-actions">
+                                            <button v-if="doc.processingStatus === 'failed'" class="icon-command" @click="retryRagDocument(doc.docId)" title="重试">
+                                                <i class="fas fa-rotate-right"></i>
+                                            </button>
+                                            <button class="icon-command danger" @click="confirmDeleteRagDocuments(doc.docId)" title="删除">
+                                                <i class="fas fa-trash"></i>
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
+
+                    <section class="rag-task-panel">
+                        <div class="evaluation-section-heading">
+                            <div><span>JOB</span><h2>异步任务监控</h2></div>
+                            <p>{{ activeRagTaskCount }} 个文档处于非就绪状态</p>
+                        </div>
+                        <div class="rag-task-list">
+                            <div v-for="task in safeRagTasks.slice(0, 6)" :key="task.taskId" class="rag-task-item">
+                                <span>{{ task.type }}</span>
+                                <strong>{{ (task.docId || '').slice(0, 8) || '--' }}</strong>
+                                <small>{{ task.status }} · retry {{ task.retryCount }}/{{ task.maxRetries }}</small>
+                            </div>
+                            <div v-if="safeRagTasks.length === 0" class="rag-task-item empty">暂无后台任务</div>
+                        </div>
+                    </section>
                 </section>
 
-                <section v-else class="evaluation-detail-view">
-                    <div class="evaluation-detail-strip">
-                        <span :class="['evaluation-status', selectedEvaluation.status]">
-                            <i :class="statusIcon(selectedEvaluation.status)"></i>
-                            {{ statusLabel(selectedEvaluation.status) }}
-                        </span>
-                        <span>ID {{ selectedEvaluation.id.slice(0, 10) }}</span>
-                        <span>阈值 {{ selectedEvaluation.threshold.toFixed(2) }}</span>
-                        <span>{{ formatEvaluationDate(selectedEvaluation.createdAt) }}</span>
-                    </div>
-
-                    <div v-if="selectedEvaluation.status === 'running' || selectedEvaluation.status === 'queued'"
-                         class="evaluation-progress-band">
-                        <div>
-                            <strong>测评运行中</strong>
-                            <span>Ragas 正在逐条处理数据集</span>
-                        </div>
-                        <div class="evaluation-progress-track">
-                            <span :style="{ width: selectedEvaluation.progress + '%' }"></span>
-                        </div>
-                        <strong>{{ selectedEvaluation.progress }}%</strong>
-                    </div>
-
-                    <div v-if="selectedEvaluation.status === 'failed'" class="evaluation-error-band">
-                        <i class="fas fa-triangle-exclamation"></i>
-                        <div><strong>测评未完成</strong><span>{{ selectedEvaluation.error }}</span></div>
-                    </div>
-
-                    <section class="evaluation-section">
-                        <div class="evaluation-section-heading">
-                            <div><span>01</span><h2>运行基础信息</h2></div>
-                            <p>本次结果对应的模型、检索引擎与数据版本</p>
-                        </div>
-                        <div class="model-facts">
-                            <div class="model-fact">
-                                <i class="fas fa-comment-dots"></i>
-                                <span>主模型</span>
-                                <strong>{{ selectedEvaluation.models.main.model }}</strong>
-                                <small>{{ selectedEvaluation.models.main.protocol }}</small>
+                <section v-else-if="ragTab === 'evaluations'" class="rag-evaluations-view">
+                    <section class="rag-eval-command">
+                        <input ref="evaluationDatasetInput" type="file" accept=".json,.csv,.xlsx,.xls"
+                               @change="handleEvaluationDataset" hidden>
+                        <div class="rag-eval-command-main">
+                            <div>
+                                <span>黄金数据集</span>
+                                <strong>{{ safeGoldenDatasets.length }} 个数据集</strong>
                             </div>
-                            <div class="model-fact">
-                                <i class="fas fa-vector-square"></i>
-                                <span>Embedding</span>
-                                <strong>{{ selectedEvaluation.models.embedding.model }}</strong>
-                                <small>{{ selectedEvaluation.models.embedding.dimensions }} dimensions</small>
+                            <div>
+                                <span>测评任务</span>
+                                <strong>{{ safeEvaluationRuns.length }} 个任务 · {{ runningEvaluationCount }} 执行中</strong>
                             </div>
-                            <div class="model-fact judge">
-                                <i class="fas fa-scale-balanced"></i>
-                                <span>Ragas 裁判</span>
-                                <strong>{{ selectedEvaluation.models.judge.model }}</strong>
-                                <small>复用主模型 API</small>
+                        </div>
+                        <div class="rag-eval-command-actions">
+                            <button class="evaluation-secondary-btn" :disabled="goldenDatasetUploading"
+                                    @click="$refs.evaluationDatasetInput.click()">
+                                <i :class="['fas', goldenDatasetUploading ? 'fa-spinner fa-spin' : 'fa-file-arrow-up']"></i>
+                                <span>{{ goldenDatasetUploading ? '上传中' : '上传数据集' }}</span>
+                            </button>
+                            <button class="evaluation-create-btn" @click="openEvaluationCreate">
+                                <i class="fas fa-circle-plus"></i>
+                                <span>创建新测评</span>
+                            </button>
+                        </div>
+                    </section>
+
+                    <section class="rag-eval-grid">
+                        <div class="rag-eval-panel">
+                            <div class="evaluation-list-toolbar">
+                                <div class="evaluation-list-title">
+                                    <h2>黄金数据集</h2>
+                                    <span>JSON / CSV / Excel</span>
+                                </div>
                             </div>
-                            <div class="model-fact">
-                                <i class="fas fa-database"></i>
-                                <span>检索与框架</span>
-                                <strong>{{ selectedEvaluation.models.retrieval.engine }}</strong>
-                                <small>Ragas {{ selectedEvaluation.models.framework.version }}</small>
+                            <div v-if="goldenDatasetsLoading && safeGoldenDatasets.length === 0" class="evaluation-loading-state compact">
+                                <i class="fas fa-spinner fa-spin"></i>
+                                <span>正在读取数据集</span>
+                            </div>
+                            <div v-else-if="safeGoldenDatasets.length === 0" class="evaluation-empty-state compact">
+                                <div class="evaluation-empty-mark"><i class="fas fa-database"></i></div>
+                                <h2>还没有黄金数据集</h2>
+                                <p>上传包含 question、ground_truth、contexts 的文件后即可创建测评。</p>
+                            </div>
+                            <div v-else class="dataset-table-wrap rag-eval-table-wrap">
+                                <table class="dataset-table rag-golden-table">
+                                    <thead>
+                                        <tr>
+                                            <th>名称</th>
+                                            <th>格式</th>
+                                            <th>样本数</th>
+                                            <th>创建时间</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="dataset in safeGoldenDatasets" :key="dataset.id">
+                                            <td>
+                                                <strong>{{ dataset.name }}</strong>
+                                                <small>{{ dataset.file_name }}</small>
+                                            </td>
+                                            <td>{{ dataset.file_type }}</td>
+                                            <td>{{ dataset.item_count }}</td>
+                                            <td>{{ formatEvaluationDate(dataset.created_at) }}</td>
+                                            <td>
+                                                <div class="rag-row-actions">
+                                                    <button class="icon-command" @click="previewGoldenDataset(dataset.id)" title="预览">
+                                                        <i class="fas fa-eye"></i>
+                                                    </button>
+                                                    <button class="icon-command danger" @click="confirmDeleteGoldenDataset(dataset.id)" title="删除">
+                                                        <i class="fas fa-trash"></i>
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            <div v-if="selectedDatasetPreview" class="rag-dataset-preview">
+                                <div class="evaluation-section-heading">
+                                    <div><span>PREVIEW</span><h2>数据集预览</h2></div>
+                                    <p>共 {{ selectedDatasetPreview.total }} 条，展示前 {{ selectedDatasetPreview.items.length }} 条</p>
+                                </div>
+                                <div class="rag-preview-list">
+                                    <article v-for="item in selectedDatasetPreview.items" :key="item.id">
+                                        <strong>{{ item.question }}</strong>
+                                        <p>{{ item.ground_truth }}</p>
+                                        <small>{{ item.category || '未分类' }} · {{ item.difficulty || '--' }} · {{ item.question_type || '--' }}</small>
+                                    </article>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="rag-eval-panel main">
+                            <div class="evaluation-list-toolbar">
+                                <div class="evaluation-list-title">
+                                    <h2>测评列表</h2>
+                                    <span>异步执行 / 断点续跑</span>
+                                </div>
+                                <div class="evaluation-legend">
+                                    <span><i class="status-dot running"></i>执行中</span>
+                                    <span><i class="status-dot completed"></i>已完成</span>
+                                    <span><i class="status-dot failed"></i>失败</span>
+                                </div>
+                            </div>
+                            <div v-if="evaluationLoading && safeEvaluationRuns.length === 0" class="evaluation-loading-state compact">
+                                <i class="fas fa-spinner fa-spin"></i>
+                                <span>正在读取测评任务</span>
+                            </div>
+                            <div v-else-if="safeEvaluationRuns.length === 0" class="evaluation-empty-state compact">
+                                <div class="evaluation-empty-mark"><i class="fas fa-chart-simple"></i></div>
+                                <h2>暂无测评任务</h2>
+                                <p>选择一个黄金数据集和待测评端点，提交后任务会在后台运行。</p>
+                            </div>
+                            <div v-else class="evaluation-table-wrap rag-eval-table-wrap">
+                                <table class="evaluation-table rag-eval-table">
+                                    <thead>
+                                        <tr>
+                                            <th>任务</th>
+                                            <th>数据集</th>
+                                            <th>创建时间</th>
+                                            <th>状态</th>
+                                            <th>进度</th>
+                                            <th>总分</th>
+                                            <th>操作</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="run in safeEvaluationRuns" :key="run.id" @click="openEvaluationDetail(run.id)">
+                                            <td>
+                                                <strong>{{ run.name }}</strong>
+                                                <small>{{ run.id }}</small>
+                                            </td>
+                                            <td>
+                                                <span>{{ run.dataset?.name || '--' }}</span>
+                                                <small>{{ run.dataset?.sampleCount || 0 }} 条样本</small>
+                                            </td>
+                                            <td>{{ formatEvaluationDate(run.createdAt) }}</td>
+                                            <td>
+                                                <span :class="['evaluation-status', run.status]">
+                                                    <i :class="statusIcon(run.status)"></i>
+                                                    {{ statusLabel(run.status) }}
+                                                </span>
+                                                <small v-if="run.error">{{ run.error }}</small>
+                                            </td>
+                                            <td>
+                                                <div class="rag-eval-progress">
+                                                    <span :style="{ width: Math.max(0, Math.min(100, Number(run.progress || 0))) + '%' }"></span>
+                                                </div>
+                                                <small>{{ Math.round(Number(run.progress || 0)) }}%</small>
+                                            </td>
+                                            <td><strong class="evaluation-score">{{ formatScore(run.overallScore) }}</strong></td>
+                                            <td>
+                                                <div class="rag-row-actions" @click.stop>
+                                                    <button class="icon-command" @click="openEvaluationDetail(run.id)" title="查看详情">
+                                                        <i class="fas fa-arrow-up-right-from-square"></i>
+                                                    </button>
+                                                    <button class="icon-command" :disabled="run.status !== 'completed'" @click="exportEvaluationReport(run.id, 'pdf')" title="导出 PDF">
+                                                        <i class="fas fa-file-pdf"></i>
+                                                    </button>
+                                                    <button class="icon-command" :disabled="run.status !== 'completed'" @click="exportEvaluationReport(run.id, 'xlsx')" title="导出 Excel">
+                                                        <i class="fas fa-file-excel"></i>
+                                                    </button>
+                                                    <button class="icon-command danger" @click="confirmDeleteEvaluation(run.id)" title="删除">
+                                                        <i class="fas fa-trash"></i>
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
                             </div>
                         </div>
                     </section>
 
-                    <section class="evaluation-section">
-                        <div class="evaluation-section-heading">
-                            <div><span>02</span><h2>阶段得分</h2></div>
-                            <p>沿 RAG 链路从召回到答案质量逐段定位</p>
+                    <section v-if="selectedEvaluation" class="rag-eval-detail-panel">
+                        <div class="evaluation-list-toolbar">
+                            <div class="evaluation-list-title">
+                                <h2>{{ selectedEvaluation.name }}</h2>
+                                <span>{{ selectedEvaluation.dataset?.name }} · {{ statusLabel(selectedEvaluation.status) }}</span>
+                            </div>
+                            <button class="icon-command" @click="closeEvaluationDetail" title="关闭详情">
+                                <i class="fas fa-xmark"></i>
+                            </button>
                         </div>
-                        <div class="stage-score-grid">
-                            <div v-for="(stage, index) in selectedEvaluation.stages" :key="stage.id" class="stage-score-item">
-                                <div class="stage-score-order">0{{ index + 1 }}</div>
-                                <div class="stage-score-value" :class="stage.status">{{ formatScore(stage.score) }}</div>
-                                <h3>{{ stage.label }}</h3>
-                                <p>{{ stage.description }}</p>
-                                <div class="stage-score-line"><span :style="{ width: scoreWidth(stage.score) }"></span></div>
-                                <small v-if="stage.status === 'not_available'">等待含黄金答案的数据</small>
-                                <small v-else>{{ stage.status === 'passed' ? '达到当前阈值' : '需要优先优化' }}</small>
+                        <div v-if="selectedEvaluation.status === 'running' || selectedEvaluation.status === 'queued'" class="evaluation-progress-band">
+                            <div>
+                                <strong>测评执行中</strong>
+                                <span>{{ selectedEvaluation.progress || 0 }}%</span>
+                            </div>
+                            <div class="evaluation-progress-track">
+                                <span :style="{ width: Math.max(0, Math.min(100, Number(selectedEvaluation.progress || 0))) + '%' }"></span>
                             </div>
                         </div>
-                    </section>
-
-                    <section v-if="selectedEvaluation.report" class="evaluation-section">
-                        <div class="evaluation-section-heading">
-                            <div><span>03</span><h2>指标解读与优化</h2></div>
-                            <p>每个数字对应的含义、边界和下一步动作</p>
+                        <div v-if="selectedEvaluation.error" class="evaluation-error-band">
+                            <div><strong>执行失败</strong><span>{{ selectedEvaluation.error }}</span></div>
                         </div>
-                        <div class="metric-analysis-list">
-                            <article v-for="metric in evaluationMetricRows" :key="metric.name" class="metric-analysis-item">
-                                <div class="metric-score-block">
-                                    <span>{{ metric.definition.stage }}</span>
-                                    <strong>{{ formatScore(metric.summary.average) }}</strong>
-                                    <small>{{ metric.summary.passed ? 'PASS' : 'REVIEW' }}</small>
-                                </div>
-                                <div class="metric-analysis-body">
-                                    <div class="metric-analysis-title">
-                                        <div><h3>{{ metric.definition.label }}</h3><code>{{ metric.name }}</code></div>
-                                        <span>{{ metric.summary.successful_cases }} 条成功 · {{ metric.summary.failed_cases }} 条失败</span>
-                                    </div>
-                                    <p class="metric-description">{{ metric.definition.description }}</p>
-                                    <p class="metric-boundary"><i class="fas fa-circle-info"></i>{{ metric.definition.scoreMeaning }}</p>
-                                    <div class="metric-optimization">
-                                        <div>
-                                            <span>优化思想</span>
-                                            <p>{{ metric.summary.optimization.idea }}</p>
-                                        </div>
-                                        <div>
-                                            <span>建议动作</span>
-                                            <ol>
-                                                <li v-for="action in metric.summary.optimization.actions" :key="action">{{ action }}</li>
-                                            </ol>
-                                        </div>
-                                    </div>
-                                </div>
+                        <div class="rag-eval-metric-grid">
+                            <div class="metric-score-block overall">
+                                <span>OVERALL</span>
+                                <strong>{{ formatScore(selectedEvaluation.overallScore) }}</strong>
+                                <small>加权总分</small>
+                            </div>
+                            <div v-for="metric in evaluationMetricRows" :key="metric.name" class="metric-score-block">
+                                <span>{{ metric.definition.label }}</span>
+                                <strong>{{ formatScore(metric.summary.average) }}</strong>
+                                <small>{{ metric.summary.passed ? '达标' : '需关注' }}</small>
+                            </div>
+                        </div>
+                        <div v-if="selectedEvaluation.report?.cases?.length" class="rag-case-table-wrap">
+                            <div class="evaluation-section-heading">
+                                <div><span>DETAIL</span><h2>样本明细</h2></div>
+                                <p>当前展示 {{ selectedEvaluation.report.cases.length }} / {{ selectedEvaluation.report.caseTotal || selectedEvaluation.report.cases.length }} 条</p>
+                            </div>
+                            <div class="evaluation-table-wrap">
+                                <table class="dataset-table rag-case-table">
+                                    <thead>
+                                        <tr>
+                                            <th>问题</th>
+                                            <th>参考答案</th>
+                                            <th>RAG 答案</th>
+                                            <th>指标分数</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="item in selectedEvaluation.report.cases" :key="item.id">
+                                            <td>{{ item.question || item.user_input }}</td>
+                                            <td>{{ item.ground_truth || item.reference || '--' }}</td>
+                                            <td>{{ item.rag_answer || item.response || '--' }}</td>
+                                            <td>
+                                                <div class="rag-score-tags">
+                                                    <span v-for="metric in Object.entries(item.metrics || {})" :key="metric[0]">
+                                                        {{ metric[0] }} {{ formatScore(metric[1].score) }}
+                                                    </span>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div v-if="selectedEvaluation.report?.optimization_plan?.length" class="rag-advice-list">
+                            <div class="evaluation-section-heading">
+                                <div><span>ADVICE</span><h2>优化建议</h2></div>
+                                <p>根据低分指标自动生成</p>
+                            </div>
+                            <article v-for="item in selectedEvaluation.report.optimization_plan" :key="item.metric">
+                                <strong>{{ item.metric }} · {{ formatScore(item.score) }}</strong>
+                                <p>{{ item.owner }}</p>
+                                <ol>
+                                    <li v-for="action in item.actions" :key="action">{{ action }}</li>
+                                </ol>
                             </article>
                         </div>
                     </section>
+                </section>
 
-                    <section class="evaluation-section dataset-section">
-                        <div class="evaluation-section-heading">
-                            <div><span>04</span><h2>测评数据集</h2></div>
-                            <p>{{ selectedEvaluation.dataset.name }} · {{ selectedEvaluation.dataset.sampleCount }} 条样本 · 参考答案覆盖 {{ formatPercent(selectedEvaluation.dataset.referenceCoverage) }}</p>
+                <section v-else-if="ragTab === 'query'" class="rag-query-view">
+                    <div class="rag-query-topline">
+                        <div>
+                            <span>资料查询</span>
+                            <strong>{{ enabledRagDocumentCount }} 个启用文档</strong>
                         </div>
-                        <div class="dataset-table-wrap">
-                            <table class="dataset-table">
-                                <thead><tr><th>用例</th><th>问题</th><th>上下文</th><th>回答</th><th>黄金答案</th></tr></thead>
-                                <tbody>
-                                    <tr v-for="sample in selectedEvaluation.dataset.samples" :key="sample.id">
-                                        <td><code>{{ sample.id }}</code></td>
-                                        <td>{{ sample.user_input }}</td>
-                                        <td>{{ sample.retrieved_contexts.length }} chunks</td>
-                                        <td>{{ sample.response ? '已提供' : '运行时生成' }}</td>
-                                        <td><span :class="['dataset-reference', { available: !!sample.reference }]">{{ sample.reference ? '已提供' : '未提供' }}</span></td>
-                                    </tr>
-                                </tbody>
-                            </table>
+                        <div>
+                            <span>引用</span>
+                            <strong>文档名 / Chunk ID</strong>
                         </div>
-                    </section>
+                    </div>
+                    <div class="rag-query-messages">
+                        <div v-if="safeRagChatMessages.length === 0" class="evaluation-empty-state rag-query-empty">
+                            <div class="evaluation-empty-mark"><i class="fas fa-comments"></i></div>
+                            <h2>向知识库提问</h2>
+                            <p>只会检索处理状态为 ready 且启用状态为 enabled 的文档。</p>
+                        </div>
+                        <div v-for="msg in safeRagChatMessages" :key="msg.id" :class="['rag-chat-message', msg.role]">
+                            <div class="rag-chat-bubble">
+                                <div v-html="renderMarkdown(msg.content)"></div>
+                                <div v-if="msg.sources && msg.sources.length" class="rag-source-list">
+                                    <a v-for="source in msg.sources" :key="source.docId + '-' + source.chunkId"
+                                       :href="source.url">
+                                        <i class="fas fa-quote-left"></i>
+                                        {{ source.fileName }} / chunk {{ source.chunkId }}
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="rag-query-input">
+                        <textarea v-model="ragChatInput" @keydown="handleRagQuestionKeydown"
+                                  placeholder="输入资料查询问题"></textarea>
+                        <button class="send-btn" :disabled="ragChatLoading || !ragChatInput.trim()" @click="sendRagQuestion">
+                            <i :class="['fas', ragChatLoading ? 'fa-spinner fa-spin' : 'fa-paper-plane']"></i>
+                        </button>
+                    </div>
                 </section>
             </main>
         </div>
@@ -666,7 +810,7 @@
         <div v-if="showEvaluationCreate" class="evaluation-modal-overlay" @click.self="closeEvaluationCreate">
             <form class="evaluation-modal" @submit.prevent="submitEvaluation">
                 <div class="evaluation-modal-header">
-                    <div><p>NEW EVALUATION</p><h2>创建 RAG 测评</h2></div>
+                    <div><p>NEW EVALUATION</p><h2>创建 Ragas 评估</h2></div>
                     <button type="button" class="icon-command" @click="closeEvaluationCreate" title="关闭">
                         <i class="fas fa-xmark"></i>
                     </button>
@@ -678,34 +822,64 @@
                 </label>
 
                 <label class="evaluation-field">
+                    <span>黄金数据集</span>
+                    <select v-model="evaluationCreateForm.datasetId">
+                        <option value="" disabled>请选择已上传的数据集</option>
+                        <option v-for="dataset in safeGoldenDatasets" :key="dataset.id" :value="dataset.id">
+                            {{ dataset.name }}（{{ dataset.item_count }} 条）
+                        </option>
+                    </select>
+                </label>
+
+                <label class="evaluation-field">
+                    <span>RAG 系统端点</span>
+                    <input :value="fixedEvaluationEndpoint" type="url" readonly>
+                </label>
+
+                <label class="evaluation-field">
+                    <span>并发数</span>
+                    <input v-model.number="evaluationCreateForm.concurrency" type="number" min="1" max="20">
+                </label>
+
+                <label class="evaluation-field">
                     <span>通过阈值 <strong>{{ Number(evaluationCreateForm.threshold).toFixed(2) }}</strong></span>
                     <input v-model.number="evaluationCreateForm.threshold" type="range" min="0" max="1" step="0.05">
                 </label>
 
                 <div class="evaluation-field">
-                    <span>测评数据集</span>
-                    <button type="button" class="dataset-dropzone" @click="$refs.evaluationDatasetInput.click()">
-                        <i class="fas fa-file-code"></i>
-                        <span v-if="!evaluationDatasetFile">选择 JSON 数据集</span>
-                        <span v-else>{{ evaluationDatasetFile.name }}</span>
-                        <small>支持 samples 或 goldens 格式，最大 10 MB</small>
-                    </button>
-                    <input ref="evaluationDatasetInput" type="file" accept="application/json,.json"
-                           @change="handleEvaluationDataset" hidden>
+                    <span>RAGAS 指标</span>
+                    <div class="metric-check-grid">
+                        <label v-for="metric in evaluationMetricOptions" :key="metric.name" class="metric-check">
+                            <input v-model="evaluationCreateForm.metrics" type="checkbox" :value="metric.name">
+                            <span>{{ metric.label }}</span>
+                        </label>
+                    </div>
                 </div>
 
-                <div v-if="evaluationDatasetPreview" class="dataset-preview-strip">
-                    <span><strong>{{ evaluationDatasetPreview.sampleCount }}</strong> 样本</span>
-                    <span><strong>{{ evaluationDatasetPreview.referenceCount }}</strong> 含黄金答案</span>
-                    <span><strong>{{ evaluationDatasetPreview.contextCount }}</strong> 上下文片段</span>
+                <div class="evaluation-field">
+                    <span>模型参数</span>
+                    <div class="evaluation-model-fields">
+                        <label>
+                            <span>模型 URL</span>
+                            <input v-model.trim="evaluationCreateForm.modelUrl" type="url" :placeholder="evaluationMetadata?.models?.judge?.apiBase || 'https://api.openai.com/v1'">
+                        </label>
+                        <label>
+                            <span>API Key</span>
+                            <input v-model.trim="evaluationCreateForm.modelKey" type="password" autocomplete="off" placeholder="配置文件默认值">
+                        </label>
+                        <label>
+                            <span>Model</span>
+                            <input v-model.trim="evaluationCreateForm.model" type="text" :placeholder="evaluationMetadata?.models?.judge?.model || 'gpt-4o'">
+                        </label>
+                    </div>
                 </div>
 
                 <div v-if="evaluationMetadata" class="evaluation-model-preview">
-                    <div><span>主模型</span><strong>{{ evaluationMetadata.models.main.model }}</strong></div>
+                    <div><span>主模型</span><strong>{{ effectiveEvaluationModel.main }}</strong></div>
                     <i class="fas fa-arrow-right"></i>
-                    <div><span>Embedding</span><strong>{{ evaluationMetadata.models.embedding.model }}</strong></div>
+                    <div><span>Embedding</span><strong>{{ effectiveEvaluationModel.embedding }}</strong></div>
                     <i class="fas fa-arrow-right"></i>
-                    <div><span>裁判</span><strong>{{ evaluationMetadata.models.judge.model }}</strong></div>
+                    <div><span>裁判</span><strong>{{ effectiveEvaluationModel.judge }}</strong></div>
                 </div>
 
                 <div v-if="evaluationCreateError" class="evaluation-form-error">
@@ -739,11 +913,11 @@
     </div>
 
     <!-- 配置和工具模块 -->
-    <script src="js/config.js"></script>
-    <script src="js/constants.js"></script>
-    <script src="js/utils.js"></script>
-    <script src="js/api.js"></script>
+    <script src="js/config.js?v=20260815-rag-eval-list-1"></script>
+    <script src="js/constants.js?v=20260815-rag-eval-list-1"></script>
+    <script src="js/utils.js?v=20260815-rag-eval-list-1"></script>
+    <script src="js/api.js?v=20260815-rag-eval-list-1"></script>
     <!-- 主应用 -->
-    <script src="js/app.js"></script>
+    <script src="js/app.js?v=20260815-rag-eval-list-1"></script>
 </body>
 </html>

@@ -36,7 +36,7 @@ def update_session_title(session_id: str, title: str) -> None:
 
 
 async def generate_title(question: str, answer: str) -> str:
-    llm = _create_raw_llm()
+    llm = _create_raw_llm(streaming=False)
     prompt = (
         "请根据以下对话生成5-15字简短标题，只输出标题: "
         f"用户:{question[:200]} 助手:{answer[:200]}"

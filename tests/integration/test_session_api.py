@@ -67,9 +67,8 @@ class TestSessionDelete:
 
 class TestSessionWithData:
     def test_session_lifecycle(self):
-        headers = {"X-Anonymous-Id": "session-lifecycle-test"}
-        user_id = "anon_session-lifecycle-test"
-        create_resp = client.post(f"{API}/session", headers=headers)
+        user_id = "10000"
+        create_resp = client.post(f"{API}/session")
         cid = create_resp.json()["data"]["conversationId"]
 
         store.save_message(
@@ -83,7 +82,6 @@ class TestSessionWithData:
         resp = client.post(
             f"{API}/session/detail",
             json={"conversationId": cid},
-            headers=headers,
         )
         assert resp.json()["code"] == 200
         assert resp.json()["data"]["conversationId"] == cid
@@ -91,7 +89,6 @@ class TestSessionWithData:
         list_resp = client.post(
             f"{API}/session/list",
             json={"pageNum": 1, "pageSize": 100},
-            headers=headers,
         )
         records = list_resp.json()["data"]["records"]
         cids = [r["conversationId"] for r in records]
@@ -100,13 +97,11 @@ class TestSessionWithData:
         del_resp = client.post(
             f"{API}/session/delete",
             json={"conversationId": cid},
-            headers=headers,
         )
         assert del_resp.json()["code"] == 200
 
         get_resp = client.post(
             f"{API}/session/detail",
             json={"conversationId": cid},
-            headers=headers,
         )
         assert get_resp.json()["code"] == 404

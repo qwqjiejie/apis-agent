@@ -22,7 +22,7 @@ Executor 驱动长周期后台任务，Specialist 通过声明式 `AGENT.md` 提
 - **增强 RAG**：查询重写、多路并行召回、RRF、动态 TopK、LLM 相关性过滤
 - **跨会话记忆**：按用户保存语义记忆，并在新请求中召回相关历史问答
 - **Skills 管理**：运行时 Skill 扫描、数据库状态、zip 上传、启用/禁用和删除
-- **轻量身份体系**：匿名身份、JWT 注册登录、匿名会话迁移，以及会话/文件/任务归属校验
+- **固定用户模式**：系统不再登录注册，所有会话、文件和任务固定归属 `id=10000,name=李富贵`
 - **可观测性**：trace ID、结构化运行状态、Langfuse、在线指标采集和 deepEval 离线评估
 - **热加载**：工具模块和 Specialist 定义变更后重建 Triage/Executor，并更新运行时容器引用
 
@@ -110,7 +110,7 @@ Triage DeepAgent (container.agent)
 
 1. `POST /api/v1/chat` 接收 `message`、`conversationId` 和 `fileIds`。
 2. 限流中间件按 IP 和会话执行滑动窗口检查，并在 Redis 不可用时使用进程内计数。
-3. 认证层从 JWT 或 `X-Anonymous-Id` 得到用户身份，并校验已有会话归属。
+3. 身份层固定使用 `id=10000,name=李富贵`，并按该固定用户校验已有会话归属。
 4. 路由解析能力前缀，将文件 ID、跨会话语义记忆和已完成后台任务结果注入上下文。
 5. Triage DeepAgent 自主选择直接回答、调用工具、委托 Specialist 或创建后台任务。
 6. Agent 事件转换为 SSE，输出 `thinking`、`text`、`tool_start`、`tool_end`、`status` 和完成事件。
@@ -242,8 +242,6 @@ DATA_DIR=/var/lib/apis-agent
 LLM_API_KEY=sk-your-api-key-here
 LLM_BASE_URL=https://api.openai.com/v1
 LLM_MODEL=gpt-4o
-JWT_SECRET=replace-with-a-long-random-secret
-
 PG_HOST=127.0.0.1
 PG_PORT=5432
 PG_USER=postgres
@@ -258,8 +256,7 @@ REDIS_PASSWORD=
 TAVILY_API_KEY=tvly-your-tavily-key-here
 ```
 
-完整配置见 `.env.example`。`LLM_API_KEY` 必填；生产环境必须设置稳定的高强度
-`JWT_SECRET`，否则服务重启后已有令牌会失效。
+完整配置见 `.env.example`。`LLM_API_KEY` 必填；系统使用固定用户模式，不再需要 JWT 配置。
 
 ### 3. 初始化业务表
 
@@ -330,16 +327,9 @@ docker compose up -d postgres redis minio milvus
 | POST | `/api/v1/file/exists` | 检查当前用户文件是否存在 |
 | POST | `/api/v1/file/progress` | 文档处理进度 SSE |
 
-### 认证
+### 身份
 
-| Method | Endpoint | 说明 |
-|---|---|---|
-| POST | `/api/v1/auth/register` | 注册并签发 JWT |
-| POST | `/api/v1/auth/login` | 登录并签发 JWT |
-| POST | `/api/v1/auth/sync` | 将匿名会话和文件迁移到登录用户 |
-| GET | `/api/v1/auth/me` | 返回当前身份和匿名状态 |
-
-身份解析优先级：`Authorization: Bearer <token>` -> `X-Anonymous-Id` -> 请求级临时匿名 ID。
+系统已移除登录、注册、JWT 和匿名用户迁移接口。所有需要用户归属的会话、文件、任务和 RAG 数据统一使用固定用户：`id=10000,name=李富贵`。
 
 ### Skills
 
@@ -374,7 +364,6 @@ apis-agent/
 |   |       |-- feedback_routes.py # 用户反馈
 |   |       |-- session.py         # 会话接口
 |   |       |-- file.py            # 文件接口和处理进度
-|   |       |-- auth_routes.py     # 注册、登录和匿名数据迁移
 |   |       `-- skill_routes.py    # 运行时 Skills 管理
 |   |-- agent/
 |   |   |-- agent_factory.py       # Triage/Executor 统一 DeepAgent 工厂
@@ -384,7 +373,7 @@ apis-agent/
 |   |-- modules/
 |   |   |-- chat/                  # 会话、标题、反馈和持久化端口
 |   |   |-- documents/             # 上传、解析、索引、检索和 GraphRAG
-|   |   |-- identity/              # JWT、用户和匿名数据迁移
+|   |   |-- identity/              # 固定用户身份
 |   |   |-- skills/                # 内置/托管 Skill 生命周期
 |   |   `-- tasks/                 # 任务上下文、执行、事件和失败重试
 |   |-- infrastructure/
@@ -500,7 +489,7 @@ python -m app.evaluation.offline_eval_ragas
 ```
 
 Ragas 入口默认使用 `app/evaluation/datasets/ragas_smoke_dataset.json` 验证框架。
-登录页面后也可以从左侧 **RAG 测评** 进入可视化工作台，上传 JSON 创建后台测评，并查看
+进入页面后可以从左侧 **RAG** 进入知识库工作台；Ragas 测评能力仍通过后端接口提供，可上传 JSON 创建后台测评，并查看
 历史列表、四阶段得分、逐指标解读与优化路线、数据集快照和本次运行的模型信息。
 裁判模型由 `RAGAS_JUDGE_MODEL` 独立指定，API key 和 base URL 复用主模型配置；留空时
 回退到 `LLM_MODEL`。正式黄金集可使用 `user_input`、`response`、

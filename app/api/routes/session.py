@@ -15,7 +15,7 @@ router = APIRouter(prefix="/session", tags=["session"])
 class SessionListRequest(BaseModel):
     pageNum: int = Field(default=1, ge=1)
     pageSize: int = Field(default=20, ge=1, le=100)
-    userId: str = Field(default="", description="当前用户ID（匿名UUID或登录token）")
+    userId: str = Field(default="", description="兼容字段，服务端固定使用用户 10000")
 
 
 class SessionDetailRequest(BaseModel):

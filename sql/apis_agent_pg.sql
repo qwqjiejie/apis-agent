@@ -45,17 +45,26 @@ CREATE TABLE IF NOT EXISTS agentx_file (
     id              BIGSERIAL PRIMARY KEY,
     file_id         VARCHAR(64)  NOT NULL,
     file_name       VARCHAR(500) NOT NULL,
+    title           VARCHAR(500),
+    tags            VARCHAR(1000),
     file_type       VARCHAR(50),
     file_size       BIGINT,
     file_hash       VARCHAR(64),
     minio_path      VARCHAR(1000),
+    storage_path    VARCHAR(1000),
     extracted_text  TEXT,
     status          VARCHAR(20)  NOT NULL DEFAULT 'PENDING',
+    enabled         BOOLEAN      NOT NULL DEFAULT FALSE,
     embed           BOOLEAN      NOT NULL DEFAULT FALSE,
     error_msg       TEXT,
     chunk_count     INT          NOT NULL DEFAULT 0,
+    vector_count    INT          NOT NULL DEFAULT 0,
+    vector_sync_status VARCHAR(32) NOT NULL DEFAULT 'pending',
+    embedding_model_version VARCHAR(100),
+    version         INT          NOT NULL DEFAULT 1,
     session_id      VARCHAR(64),
     user_id         VARCHAR(64)  NOT NULL DEFAULT '',
+    deleted_at      TIMESTAMPTZ,
     created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
@@ -63,6 +72,7 @@ CREATE TABLE IF NOT EXISTS agentx_file (
 CREATE UNIQUE INDEX uk_file_file_id ON agentx_file(file_id);
 CREATE INDEX idx_file_session_id ON agentx_file(session_id);
 CREATE INDEX idx_file_status ON agentx_file(status);
+CREATE INDEX idx_file_enabled_status ON agentx_file(enabled, status);
 CREATE INDEX idx_file_user_id ON agentx_file(user_id, created_at DESC);
 
 COMMENT ON TABLE agentx_file IS 'File metadata table';

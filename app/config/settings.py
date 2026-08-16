@@ -69,7 +69,8 @@ class Settings(BaseSettings):
     managed_skills_dir: str = "skills"
     artifacts_dir: str = "artifacts"
     evaluation_results_dir: str = "evaluations"
-    max_upload_size_mb: int = 20
+    # 0 means unlimited. RAG document upload streams to disk to avoid loading large files into memory.
+    max_upload_size_mb: int = 0
 
     # Milvus configuration
     milvus_host: str = ""
@@ -92,6 +93,17 @@ class Settings(BaseSettings):
     # Embedding configuration
     embedding_model: str = "text-embedding-v4"
     embedding_dim: int = 1024
+
+    # RAG knowledge base configuration
+    rag_chunk_size: int = 800
+    rag_chunk_overlap: int = 120
+    rag_top_k: int = 5
+    rag_similarity_threshold: float = 0.6
+    rag_embed_batch_size: int = 10
+    rag_task_max_concurrency: int = 2
+    rag_task_timeout_seconds: int = 300
+    rag_task_max_retries: int = 3
+    rag_status_poll_interval_seconds: int = 4
 
     # Task control configuration
     task_lock_timeout_seconds: int = 300
@@ -172,7 +184,6 @@ class Settings(BaseSettings):
             missing = [
                 name
                 for name, value in (
-                    ("jwt_secret", self.jwt_secret),
                     ("pg_password", self.pg_password),
                 )
                 if not value

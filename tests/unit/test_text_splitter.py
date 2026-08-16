@@ -1,4 +1,4 @@
-from app.modules.documents.chunking import split_text
+from app.modules.documents.chunking import split_markdown_by_headings, split_text
 
 
 class TestSplitText:
@@ -56,3 +56,24 @@ class TestSplitText:
         text = "x" * 1000
         result = split_text(text, chunk_size=500, overlap=100)
         assert len(result) >= 2
+
+
+class TestSplitMarkdownByHeadings:
+    def test_splits_on_markdown_headings(self):
+        text = "# 手册\n\n## 安装\n步骤一\n\n## 使用\n步骤二"
+
+        result = split_markdown_by_headings(text, chunk_size=200, overlap=20)
+
+        assert len(result) == 2
+        assert result[0].startswith("# 手册\n## 安装")
+        assert "步骤一" in result[0]
+        assert result[1].startswith("# 手册\n## 使用")
+        assert "步骤二" in result[1]
+
+    def test_long_section_falls_back_to_text_split(self):
+        text = "# 标题\n\n" + ("内容" * 200)
+
+        result = split_markdown_by_headings(text, chunk_size=80, overlap=10)
+
+        assert len(result) > 1
+        assert all(len(chunk) <= 80 for chunk in result)

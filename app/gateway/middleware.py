@@ -38,14 +38,16 @@ class GatewayModelWrapper(BaseChatModel):
 
     _gateway: Any = PrivateAttr()
     _role: Any = PrivateAttr()
+    _streaming: bool = PrivateAttr(default=True)
     _bound_tools: list = PrivateAttr(default_factory=list)
     _tool_choice: str | None = PrivateAttr(default=None)
     _tool_bind_kwargs: dict[str, Any] = PrivateAttr(default_factory=dict)
 
-    def __init__(self, gateway: "ModelGateway", role: "ModelRole", **kwargs):
+    def __init__(self, gateway: "ModelGateway", role: "ModelRole", streaming: bool = True, **kwargs):
         super().__init__(**kwargs)
         self._gateway = gateway
         self._role = role
+        self._streaming = streaming
 
     def bind_tools(
         self,
@@ -57,6 +59,7 @@ class GatewayModelWrapper(BaseChatModel):
         bound = self.model_copy(deep=False)
         bound._gateway = self._gateway
         bound._role = self._role
+        bound._streaming = self._streaming
         bound._bound_tools = list(tools)
         bound._tool_choice = tool_choice
         bound._tool_bind_kwargs = dict(kwargs)
@@ -64,17 +67,24 @@ class GatewayModelWrapper(BaseChatModel):
 
     def _prepare_model(self, model, call_kwargs: dict) -> tuple[Any, dict]:
         if not self._bound_tools:
-            return model, call_kwargs
+            return self._with_streaming(model), call_kwargs
         bound = model.bind_tools(
             self._bound_tools,
             tool_choice=self._tool_choice,
             **self._tool_bind_kwargs,
         )
         if isinstance(bound, RunnableBinding) and isinstance(bound.bound, BaseChatModel):
-            return bound.bound, {**bound.kwargs, **call_kwargs}
+            return self._with_streaming(bound.bound), {**bound.kwargs, **call_kwargs}
         if isinstance(bound, BaseChatModel):
-            return bound, call_kwargs
+            return self._with_streaming(bound), call_kwargs
         raise TypeError(f"模型 {type(model).__name__} 的 bind_tools 返回了不支持的类型")
+
+    def _with_streaming(self, model):
+        if self._streaming or getattr(model, "streaming", None) is not True:
+            return model
+        if hasattr(model, "model_copy"):
+            return model.model_copy(update={"streaming": False})
+        return model
 
     @property
     def _llm_type(self) -> str:

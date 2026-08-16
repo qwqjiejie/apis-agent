@@ -9,9 +9,10 @@ createApp({
         const { STREAM_TYPES, SUPPORTED_FILE_TYPES } = APP_CONSTANTS;
 
         // ===== 认证状态 =====
-        const authReady = ref(false);
-        const isAuthenticated = ref(false);
-        const authUser = ref(null);
+        const fixedUser = { userId: '10000', username: '李富贵' };
+        const authReady = ref(true);
+        const isAuthenticated = ref(true);
+        const authUser = ref({ ...fixedUser });
         const authMode = ref('login');
         const authForm = ref({ username: '', password: '', confirmPassword: '' });
         const authError = ref('');
@@ -39,11 +40,47 @@ createApp({
         const showEvaluationCreate = ref(false);
         const evaluationCreating = ref(false);
         const evaluationCreateError = ref('');
-        const evaluationDatasetFile = ref(null);
-        const evaluationDatasetPreview = ref(null);
-        const evaluationDatasetPayload = ref(null);
-        const evaluationCreateForm = ref({ name: '', threshold: 0.7 });
+        const goldenDatasets = ref([]);
+        const goldenDatasetsLoading = ref(false);
+        const goldenDatasetUploading = ref(false);
+        const selectedDatasetPreview = ref(null);
+        const defaultEvaluationMetrics = [
+            'faithfulness',
+            'answer_relevancy',
+            'context_precision',
+            'context_recall',
+            'answer_correctness'
+        ];
+        const fixedEvaluationEndpoint = 'http://0.0.0.0:8081/api/v1/rag/chat';
+        const evaluationCreateForm = ref({
+            name: '',
+            datasetId: '',
+            ragEndpoint: fixedEvaluationEndpoint,
+            metrics: [...defaultEvaluationMetrics],
+            concurrency: 5,
+            threshold: 0.7,
+            modelUrl: '',
+            modelKey: '',
+            model: ''
+        });
         let evaluationPollTimer = null;
+
+        // ===== RAG 知识库状态 =====
+        const ragTab = ref('documents');
+        const ragDocuments = ref([]);
+        const ragDocumentsTotal = ref(0);
+        const ragDocumentsLoading = ref(false);
+        const ragSelectedDocIds = ref([]);
+        const ragFilters = ref({ keyword: '', status: '', enabled: '', sortBy: 'createdAt', sortOrder: 'desc' });
+        const ragUploadFile = ref(null);
+        const ragUploadTitle = ref('');
+        const ragUploadTags = ref('');
+        const ragUploading = ref(false);
+        const ragTasks = ref([]);
+        const ragChatMessages = ref([]);
+        const ragChatInput = ref('');
+        const ragChatLoading = ref(false);
+        let ragDocumentPollTimer = null;
 
         // Toast 通知状态
         const toast = ref({ visible: false, message: '', type: 'error' });
@@ -82,157 +119,52 @@ createApp({
         // ===== 初始化 =====
         onMounted(async () => {
             APP_UTILS.setupMarkdown();
-            APP_API.getAnonymousId();
-            await restoreAuth();
+            await enterApplication();
         });
 
         onBeforeUnmount(() => {
             if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
+            if (ragDocumentPollTimer) clearTimeout(ragDocumentPollTimer);
             if (toastTimer) clearTimeout(toastTimer);
         });
 
         // ===== 工具函数（使用 utils.js） =====
         const { generateId, formatFileSize, renderMarkdown, processReferences, processRecommendations } = APP_UTILS;
+        const safeArray = (value) => Array.isArray(value) ? value : [];
 
         // ===== 认证处理 =====
-        const authTitle = computed(() => authMode.value === 'login' ? '登录蜂巢智能' : '创建账号');
-        const authSubtitle = computed(() => authMode.value === 'login'
-            ? '继续你的会话、文件和任务'
-            : '注册后自动进入工作台');
-        const authSubmitLabel = computed(() => authMode.value === 'login' ? '登录' : '注册并进入');
         const userInitial = computed(() => {
-            const username = authUser.value?.username || 'U';
+            const username = authUser.value?.username || fixedUser.username;
             return username.trim().slice(0, 1).toUpperCase();
         });
+        const userDisplayName = computed(() => authUser.value?.username || fixedUser.username);
+        const userDisplayId = computed(() => authUser.value?.userId || fixedUser.userId);
+        const authTitle = computed(() => '固定用户');
+        const authSubtitle = computed(() => '当前用户：李富贵');
+        const authSubmitLabel = computed(() => '进入工作台');
 
-        const restoreAuth = async () => {
-            const state = APP_API.getAuthState();
-            if (!state.isAuthenticated) {
-                authReady.value = true;
-                isAuthenticated.value = false;
-                return;
-            }
+        const switchAuthMode = (mode) => {
+            authMode.value = mode;
+            authError.value = '';
+        };
 
-            try {
-                const currentUser = await APP_API.getCurrentUser(backendUrl.value);
-                if (!currentUser || currentUser.isAnonymous) {
-                    APP_API.logout();
-                    authReady.value = true;
-                    isAuthenticated.value = false;
-                    return;
-                }
+        const submitAuth = async () => {
+            authReady.value = true;
+            isAuthenticated.value = true;
+            authUser.value = { ...fixedUser };
+            await enterApplication();
+        };
 
-                authUser.value = {
-                    userId: currentUser.userId,
-                    username: state.user?.username || '已登录用户'
-                };
-                isAuthenticated.value = true;
-                authReady.value = true;
-                await enterApplication();
-            } catch (error) {
-                APP_API.logout();
-                authReady.value = true;
-                isAuthenticated.value = false;
-                authError.value = '登录状态已失效，请重新登录';
-            }
+        const logout = () => {
+            authReady.value = true;
+            isAuthenticated.value = true;
+            authUser.value = { ...fixedUser };
         };
 
         const enterApplication = async () => {
             await testConnection();
             await loadChatsFromStorage();
             await createNewChat();
-        };
-
-        const switchAuthMode = (mode) => {
-            authMode.value = mode;
-            authError.value = '';
-            authForm.value.confirmPassword = '';
-        };
-
-        const submitAuth = async () => {
-            if (authLoading.value) return;
-
-            const username = authForm.value.username.trim();
-            const password = authForm.value.password;
-            const confirmPassword = authForm.value.confirmPassword;
-            authError.value = '';
-
-            if (!username) {
-                authError.value = '请输入用户名';
-                return;
-            }
-            if (!password) {
-                authError.value = '请输入密码';
-                return;
-            }
-            if (authMode.value === 'register') {
-                if (username.length < 2) {
-                    authError.value = '用户名至少 2 个字符';
-                    return;
-                }
-                if (password.length < 4) {
-                    authError.value = '密码至少 4 位';
-                    return;
-                }
-                if (password !== confirmPassword) {
-                    authError.value = '两次输入的密码不一致';
-                    return;
-                }
-            }
-
-            authLoading.value = true;
-            const anonymousId = APP_API.getAnonymousId();
-            try {
-                const identity = authMode.value === 'login'
-                    ? await APP_API.login(backendUrl.value, username, password)
-                    : await APP_API.register(backendUrl.value, username, password);
-
-                authUser.value = {
-                    userId: identity.userId,
-                    username: identity.username
-                };
-                isAuthenticated.value = true;
-                authForm.value = { username: '', password: '', confirmPassword: '' };
-
-                try {
-                    await APP_API.syncAnonymousSessions(backendUrl.value, anonymousId);
-                } catch (syncError) {
-                    console.warn('同步匿名会话失败:', syncError);
-                }
-
-                await enterApplication();
-                showToast(authMode.value === 'login' ? '登录成功' : '注册成功', 'success');
-            } catch (error) {
-                authError.value = error.message || '认证失败';
-            } finally {
-                authLoading.value = false;
-            }
-        };
-
-        const logout = () => {
-            if (abortController) {
-                abortController.abort();
-                abortController = null;
-            }
-            APP_API.logout();
-            isAuthenticated.value = false;
-            authUser.value = null;
-            chatList.value = [];
-            currentChatId.value = null;
-            inputMessage.value = '';
-            selectedFile.value = null;
-            uploadedFileId.value = null;
-            isSending.value = false;
-            workspaceMode.value = 'chat';
-            evaluationRuns.value = [];
-            selectedEvaluation.value = null;
-            showEvaluationCreate.value = false;
-            if (evaluationPollTimer) {
-                clearTimeout(evaluationPollTimer);
-                evaluationPollTimer = null;
-            }
-            authMode.value = 'login';
-            showToast('已退出登录', 'info');
         };
 
         // ===== 直接更新流式输出的 DOM =====
@@ -413,12 +345,52 @@ createApp({
             sendMessage();
         };
 
-        // ===== 消息发送和流式处理 =====
-        const sendMessage = async (presetMessage = null) => {
-            if (!isAuthenticated.value) {
-                showToast('请先登录后再开始对话');
+        const isPlainEnter = (event) => (
+            event.key === 'Enter'
+            && !event.shiftKey
+            && !event.ctrlKey
+            && !event.altKey
+            && !event.metaKey
+        );
+
+        const isShiftEnter = (event) => (
+            event.key === 'Enter'
+            && event.shiftKey
+            && !event.ctrlKey
+            && !event.altKey
+            && !event.metaKey
+        );
+
+        const handleMessageKeydown = (event) => {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (isShiftEnter(event)) {
+                event.preventDefault();
+                inputMessage.value += '\n';
                 return;
             }
+            if (isPlainEnter(event)) {
+                event.preventDefault();
+                sendMessage();
+            }
+        };
+
+        const handleRagQuestionKeydown = (event) => {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (isPlainEnter(event)) {
+                event.preventDefault();
+                sendRagQuestion();
+            }
+        };
+
+        const handleRagFilterKeyup = (event) => {
+            if (event.isComposing || event.keyCode === 229) return;
+            if (isPlainEnter(event)) {
+                loadRagDocuments();
+            }
+        };
+
+        // ===== 消息发送和流式处理 =====
+        const sendMessage = async (presetMessage = null) => {
             if (isSending.value || isUploading.value) return;
 
             const message = presetMessage || inputMessage.value.trim();
@@ -493,9 +465,26 @@ createApp({
                     const result = await APP_API.askFile(
                         backendUrl.value,
                         fileIdToSend,
-                        message || '请总结这个文档'
+                        message || '请总结这个文档',
+                        {
+                            callbacks: {
+                                onText: (_delta, fullText) => {
+                                    aiMsg.content = fullText;
+                                    updateStreamContent(aiMsg.content);
+                                },
+                                onComplete: (payload) => {
+                                    aiMsg.content = payload.answer || aiMsg.content || '不知道';
+                                    aiMsg.reference = safeArray(payload.sources);
+                                    updateStreamContent(aiMsg.content);
+                                },
+                                onError: (errorMessage) => {
+                                    if (errorMessage) console.warn('文件问答流式响应错误:', errorMessage);
+                                }
+                            }
+                        }
                     );
-                    aiMsg.content = result.answer || '不知道';
+                    aiMsg.content = result.answer || aiMsg.content || '不知道';
+                    aiMsg.reference = safeArray(result.sources);
                     aiMsg.showTimeline = false;
                     updateStreamContent(aiMsg.content);
                 } catch (error) {
@@ -798,12 +787,22 @@ createApp({
         };
 
         // ===== RAG 测评 =====
+        const safeGoldenDatasets = computed(() => safeArray(goldenDatasets.value));
+        const safeEvaluationRuns = computed(() => safeArray(evaluationRuns.value));
         const completedEvaluationCount = computed(() => (
-            evaluationRuns.value.filter(run => run.status === 'completed').length
+            safeEvaluationRuns.value.filter(run => run.status === 'completed').length
         ));
         const runningEvaluationCount = computed(() => (
-            evaluationRuns.value.filter(run => ['queued', 'running'].includes(run.status)).length
+            safeEvaluationRuns.value.filter(run => ['queued', 'pending', 'running'].includes(run.status)).length
         ));
+        const evaluationMetricOptions = computed(() => {
+            const definitions = evaluationMetadata.value?.metrics || {};
+            return defaultEvaluationMetrics.map(name => ({
+                name,
+                label: definitions[name]?.label || name.replace(/_/g, ' '),
+                description: definitions[name]?.description || ''
+            }));
+        });
         const evaluationMetricRows = computed(() => {
             const summary = selectedEvaluation.value?.report?.summary || {};
             const definitions = selectedEvaluation.value?.metricDefinitions || {};
@@ -818,10 +817,26 @@ createApp({
                 }
             }));
         });
+        const effectiveEvaluationModel = computed(() => {
+            const models = evaluationMetadata.value?.models || {};
+            const configuredMain = models.main || {};
+            const configuredJudge = models.judge || configuredMain;
+            const configuredEmbedding = models.embedding || {};
+            return {
+                main: evaluationCreateForm.value.model.trim() || configuredMain.model || '',
+                baseUrl: evaluationCreateForm.value.modelUrl.trim()
+                    || configuredJudge.apiBase
+                    || configuredMain.apiBase
+                    || '',
+                embedding: configuredEmbedding.model || '',
+                judge: evaluationCreateForm.value.model.trim() || configuredJudge.model || '',
+                keyOverridden: Boolean(evaluationCreateForm.value.modelKey.trim())
+            };
+        });
 
         const hasActiveEvaluation = () => (
-            evaluationRuns.value.some(run => ['queued', 'running'].includes(run.status))
-            || ['queued', 'running'].includes(selectedEvaluation.value?.status)
+            safeEvaluationRuns.value.some(run => ['queued', 'pending', 'running'].includes(run.status))
+            || ['queued', 'pending', 'running'].includes(selectedEvaluation.value?.status)
         );
 
         const scheduleEvaluationPoll = () => {
@@ -845,7 +860,7 @@ createApp({
         const loadEvaluationRuns = async (showLoading = true) => {
             if (showLoading) evaluationLoading.value = true;
             try {
-                evaluationRuns.value = await APP_API.loadRagEvaluations(backendUrl.value);
+                evaluationRuns.value = safeArray(await APP_API.loadEvaluationTasks(backendUrl.value));
             } catch (error) {
                 showToast(error.message || '获取测评列表失败');
             } finally {
@@ -856,9 +871,10 @@ createApp({
         const loadEvaluationDetail = async (evaluationId, showLoading = true) => {
             if (showLoading) evaluationLoading.value = true;
             try {
-                selectedEvaluation.value = await APP_API.getRagEvaluationDetail(
+                selectedEvaluation.value = await APP_API.getEvaluationTaskDetail(
                     backendUrl.value,
-                    evaluationId
+                    evaluationId,
+                    { page: 1, page_size: 20 }
                 );
             } catch (error) {
                 showToast(error.message || '获取测评详情失败');
@@ -867,15 +883,32 @@ createApp({
             }
         };
 
+        const loadGoldenDatasets = async (showLoading = true) => {
+            if (showLoading) goldenDatasetsLoading.value = true;
+            try {
+                goldenDatasets.value = safeArray(await APP_API.loadGoldenDatasets(backendUrl.value));
+                if (!evaluationCreateForm.value.datasetId && safeGoldenDatasets.value.length > 0) {
+                    evaluationCreateForm.value.datasetId = safeGoldenDatasets.value[0].id;
+                }
+            } catch (error) {
+                showToast(error.message || '获取黄金数据集失败');
+            } finally {
+                if (showLoading) goldenDatasetsLoading.value = false;
+            }
+        };
+
         const switchWorkspace = async (mode) => {
             workspaceMode.value = mode;
             if (mode !== 'evaluations') {
                 if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
                 evaluationPollTimer = null;
+                if (ragDocumentPollTimer) clearTimeout(ragDocumentPollTimer);
+                ragDocumentPollTimer = null;
                 return;
             }
-            await Promise.all([loadEvaluationRuns(), loadEvaluationMetadata()]);
-            scheduleEvaluationPoll();
+            ragTab.value = 'documents';
+            await Promise.all([loadRagDocuments(), loadRagTasks()]);
+            scheduleRagDocumentPoll();
         };
 
         const refreshEvaluations = async () => {
@@ -897,18 +930,28 @@ createApp({
         };
 
         const resetEvaluationCreate = () => {
-            evaluationCreateForm.value = { name: '', threshold: 0.7 };
+            evaluationCreateForm.value = {
+                name: '',
+                datasetId: safeGoldenDatasets.value[0]?.id || '',
+                ragEndpoint: fixedEvaluationEndpoint,
+                metrics: [...defaultEvaluationMetrics],
+                concurrency: 5,
+                threshold: 0.7,
+                modelUrl: '',
+                modelKey: '',
+                model: ''
+            };
             evaluationCreateError.value = '';
-            evaluationDatasetFile.value = null;
-            evaluationDatasetPreview.value = null;
-            evaluationDatasetPayload.value = null;
         };
 
         const openEvaluationCreate = async () => {
             resetEvaluationCreate();
             showEvaluationCreate.value = true;
             try {
-                await loadEvaluationMetadata();
+                await Promise.all([loadEvaluationMetadata(), loadGoldenDatasets(false)]);
+                if (!evaluationCreateForm.value.datasetId && safeGoldenDatasets.value.length > 0) {
+                    evaluationCreateForm.value.datasetId = safeGoldenDatasets.value[0].id;
+                }
             } catch (error) {
                 evaluationCreateError.value = error.message || '读取模型配置失败';
             }
@@ -924,51 +967,30 @@ createApp({
             const file = event.target.files?.[0];
             event.target.value = '';
             evaluationCreateError.value = '';
-            evaluationDatasetFile.value = null;
-            evaluationDatasetPreview.value = null;
-            evaluationDatasetPayload.value = null;
             if (!file) return;
             if (file.size > 10 * 1024 * 1024) {
                 evaluationCreateError.value = '数据集不能超过 10 MB';
                 return;
             }
+            goldenDatasetUploading.value = true;
             try {
-                const payload = JSON.parse(await file.text());
-                const samples = Array.isArray(payload)
-                    ? payload
-                    : payload?.samples || payload?.goldens;
-                if (!Array.isArray(samples) || samples.length === 0) {
-                    throw new Error('数据集必须是非空数组，或包含非空 samples/goldens 数组');
-                }
-                if (samples.length > 1000) {
-                    throw new Error('单次测评最多支持 1000 条样本');
-                }
-                let referenceCount = 0;
-                let contextCount = 0;
-                samples.forEach((sample, index) => {
-                    if (!sample || typeof sample !== 'object' || Array.isArray(sample)) {
-                        throw new Error(`第 ${index + 1} 条样本必须是对象`);
-                    }
-                    const question = sample.user_input || sample.question || sample.input;
-                    if (!String(question || '').trim()) {
-                        throw new Error(`第 ${index + 1} 条样本缺少 user_input/question/input`);
-                    }
-                    if (sample.reference || sample.expected_output) referenceCount += 1;
-                    const contexts = sample.retrieved_contexts || sample.retrieval_context || [];
-                    if (Array.isArray(contexts)) contextCount += contexts.length;
-                });
-                evaluationDatasetFile.value = file;
-                evaluationDatasetPayload.value = payload;
-                evaluationDatasetPreview.value = {
-                    sampleCount: samples.length,
-                    referenceCount,
-                    contextCount
-                };
+                const uploaded = await APP_API.uploadGoldenDataset(
+                    backendUrl.value,
+                    file,
+                    file.name.replace(/\.[^.]+$/, '')
+                );
+                await loadGoldenDatasets(false);
+                evaluationCreateForm.value.datasetId = uploaded.id;
                 if (!evaluationCreateForm.value.name) {
-                    evaluationCreateForm.value.name = file.name.replace(/\.json$/i, '') + ' 测评';
+                    evaluationCreateForm.value.name = `${uploaded.name || file.name.replace(/\.[^.]+$/, '')} 测评`;
                 }
+                showToast('黄金数据集已上传并通过校验', 'success');
+                await previewGoldenDataset(uploaded.id);
             } catch (error) {
-                evaluationCreateError.value = error.message || 'JSON 数据集解析失败';
+                evaluationCreateError.value = error.message || '上传黄金数据集失败';
+                showToast(evaluationCreateError.value);
+            } finally {
+                goldenDatasetUploading.value = false;
             }
         };
 
@@ -979,22 +1001,31 @@ createApp({
                 evaluationCreateError.value = '请输入测评名称';
                 return;
             }
-            if (!evaluationDatasetPayload.value || !evaluationDatasetFile.value) {
-                evaluationCreateError.value = '请选择有效的 JSON 数据集';
+            if (!evaluationCreateForm.value.datasetId) {
+                evaluationCreateError.value = '请选择黄金数据集';
+                return;
+            }
+            if (!evaluationCreateForm.value.metrics.length) {
+                evaluationCreateError.value = '至少选择一个 RAGAS 指标';
                 return;
             }
             evaluationCreating.value = true;
             try {
-                const created = await APP_API.createRagEvaluation(backendUrl.value, {
+                await APP_API.createEvaluationTask(backendUrl.value, {
                     name: evaluationCreateForm.value.name.trim(),
-                    datasetName: evaluationDatasetFile.value.name,
-                    dataset: evaluationDatasetPayload.value,
-                    threshold: Number(evaluationCreateForm.value.threshold)
+                    dataset_id: evaluationCreateForm.value.datasetId,
+                    rag_endpoint: fixedEvaluationEndpoint,
+                    metrics: evaluationCreateForm.value.metrics,
+                    concurrency: Number(evaluationCreateForm.value.concurrency) || 5,
+                    threshold: Number(evaluationCreateForm.value.threshold),
+                    model_url: evaluationCreateForm.value.modelUrl.trim() || undefined,
+                    model_key: evaluationCreateForm.value.modelKey.trim() || undefined,
+                    model: evaluationCreateForm.value.model.trim() || undefined
                 });
                 showEvaluationCreate.value = false;
+                selectedEvaluation.value = null;
                 resetEvaluationCreate();
                 await loadEvaluationRuns(false);
-                await loadEvaluationDetail(created.id, false);
                 showToast('测评已创建，正在后台运行', 'success');
                 scheduleEvaluationPoll();
             } catch (error) {
@@ -1002,6 +1033,69 @@ createApp({
             } finally {
                 evaluationCreating.value = false;
             }
+        };
+
+        const previewGoldenDataset = async (datasetId) => {
+            if (!datasetId) return;
+            try {
+                selectedDatasetPreview.value = await APP_API.previewGoldenDataset(
+                    backendUrl.value,
+                    datasetId,
+                    { limit: 5, offset: 0 }
+                );
+            } catch (error) {
+                showToast(error.message || '预览黄金数据集失败');
+            }
+        };
+
+        const confirmDeleteGoldenDataset = (datasetId) => {
+            if (!datasetId) return;
+            confirmTitle.value = '删除黄金数据集';
+            confirmMessage.value = '确定删除这个黄金数据集吗？已创建的测评记录不会被删除。';
+            confirmCallback = async () => {
+                showConfirmDialog.value = false;
+                confirmCallback = null;
+                try {
+                    await APP_API.deleteGoldenDataset(backendUrl.value, datasetId);
+                    if (evaluationCreateForm.value.datasetId === datasetId) {
+                        evaluationCreateForm.value.datasetId = '';
+                    }
+                    if (selectedDatasetPreview.value?.dataset_id === datasetId) {
+                        selectedDatasetPreview.value = null;
+                    }
+                    await loadGoldenDatasets(false);
+                    showToast('黄金数据集已删除', 'success');
+                } catch (error) {
+                    showToast(error.message || '删除黄金数据集失败');
+                }
+            };
+            showConfirmDialog.value = true;
+        };
+
+        const confirmDeleteEvaluation = (evaluationId) => {
+            if (!evaluationId) return;
+            confirmTitle.value = '删除测评任务';
+            confirmMessage.value = '确定删除这个测评任务吗？对应的明细和报告会一并删除。';
+            confirmCallback = async () => {
+                showConfirmDialog.value = false;
+                confirmCallback = null;
+                try {
+                    await APP_API.deleteEvaluationTask(backendUrl.value, evaluationId);
+                    if (selectedEvaluation.value?.id === evaluationId) {
+                        selectedEvaluation.value = null;
+                    }
+                    await loadEvaluationRuns(false);
+                    showToast('测评任务已删除', 'success');
+                } catch (error) {
+                    showToast(error.message || '删除测评任务失败');
+                }
+            };
+            showConfirmDialog.value = true;
+        };
+
+        const exportEvaluationReport = (evaluationId, format = 'pdf') => {
+            if (!evaluationId) return;
+            window.open(APP_API.getEvaluationReportUrl(backendUrl.value, evaluationId, format), '_blank');
         };
 
         const formatEvaluationDate = (value) => {
@@ -1025,14 +1119,269 @@ createApp({
             score === null || score === undefined ? '8px' : `${10 + Math.max(0, Math.min(1, Number(score))) * 28}px`
         );
         const statusLabel = (status) => ({
-            queued: '等待中', running: '运行中', completed: '已完成', failed: '失败'
+            pending: '待执行', queued: '待执行', running: '执行中', completed: '已完成', failed: '失败'
         }[status] || status);
         const statusIcon = (status) => ({
+            pending: 'fas fa-clock',
             queued: 'fas fa-clock',
             running: 'fas fa-spinner fa-spin',
             completed: 'fas fa-circle-check',
             failed: 'fas fa-circle-xmark'
         }[status] || 'fas fa-circle-info');
+
+        // ===== RAG 知识库 =====
+        const safeRagDocuments = computed(() => safeArray(ragDocuments.value));
+        const safeRagSelectedDocIds = computed(() => safeArray(ragSelectedDocIds.value));
+        const safeRagTasks = computed(() => safeArray(ragTasks.value));
+        const safeRagChatMessages = computed(() => safeArray(ragChatMessages.value));
+        const readyRagDocumentCount = computed(() => (
+            safeRagDocuments.value.filter(doc => doc.processingStatus === 'ready').length
+        ));
+        const enabledRagDocumentCount = computed(() => (
+            safeRagDocuments.value.filter(doc => doc.enabled).length
+        ));
+        const activeRagTaskCount = computed(() => (
+            safeRagDocuments.value.filter(doc => !['ready', 'failed'].includes(doc.processingStatus)).length
+        ));
+        const selectedReadyDocIds = computed(() => (
+            safeRagDocuments.value
+                .filter(doc => safeRagSelectedDocIds.value.includes(doc.docId) && doc.processingStatus === 'ready')
+                .map(doc => doc.docId)
+        ));
+        const allRagDocumentsSelected = computed(() => (
+            safeRagDocuments.value.length > 0
+            && safeRagDocuments.value.every(doc => safeRagSelectedDocIds.value.includes(doc.docId))
+        ));
+
+        const ragStatusLabel = (status) => ({
+            uploading: '上传中',
+            parsing: '解析中',
+            chunking: '分块中',
+            embedding: '向量写入',
+            ready: '就绪',
+            failed: '失败',
+            skipped: '已跳过'
+        }[status] || status || '--');
+
+        const ragStatusIcon = (status) => ({
+            uploading: 'fas fa-cloud-arrow-up',
+            parsing: 'fas fa-file-lines',
+            chunking: 'fas fa-scissors',
+            embedding: 'fas fa-vector-square',
+            ready: 'fas fa-circle-check',
+            failed: 'fas fa-circle-xmark',
+            skipped: 'fas fa-ban'
+        }[status] || 'fas fa-circle-info');
+
+        const scheduleRagDocumentPoll = () => {
+            if (ragDocumentPollTimer) clearTimeout(ragDocumentPollTimer);
+            ragDocumentPollTimer = null;
+            if (workspaceMode.value !== 'evaluations' || ragTab.value !== 'documents') return;
+            ragDocumentPollTimer = setTimeout(async () => {
+                await Promise.all([loadRagDocuments(false), loadRagTasks()]);
+                scheduleRagDocumentPoll();
+            }, 4000);
+        };
+
+        const switchRagTab = async (tab) => {
+            ragTab.value = tab;
+            if (ragDocumentPollTimer) clearTimeout(ragDocumentPollTimer);
+            ragDocumentPollTimer = null;
+            if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
+            evaluationPollTimer = null;
+            if (tab === 'documents') {
+                await Promise.all([loadRagDocuments(), loadRagTasks()]);
+                scheduleRagDocumentPoll();
+            } else if (tab === 'evaluations') {
+                await Promise.all([loadGoldenDatasets(), loadEvaluationRuns(), loadEvaluationMetadata()]);
+                scheduleEvaluationPoll();
+            }
+        };
+
+        const loadRagDocuments = async (showLoading = true) => {
+            if (showLoading) ragDocumentsLoading.value = true;
+            try {
+                const page = await APP_API.loadRagDocuments(backendUrl.value, {
+                    pageNum: 1,
+                    pageSize: 50,
+                    ...ragFilters.value
+                });
+                ragDocuments.value = safeArray(page.records);
+                ragDocumentsTotal.value = page.total || 0;
+                const liveIds = new Set(safeRagDocuments.value.map(doc => doc.docId));
+                ragSelectedDocIds.value = safeRagSelectedDocIds.value.filter(id => liveIds.has(id));
+            } catch (error) {
+                ragDocuments.value = safeRagDocuments.value;
+                ragSelectedDocIds.value = safeRagSelectedDocIds.value;
+                showToast(error.message || '获取知识库文档失败');
+            } finally {
+                if (showLoading) ragDocumentsLoading.value = false;
+            }
+        };
+
+        const loadRagTasks = async () => {
+            try {
+                ragTasks.value = safeArray(await APP_API.loadRagTasks(backendUrl.value));
+            } catch (error) {
+                ragTasks.value = safeRagTasks.value;
+                console.warn('获取 RAG 任务失败:', error);
+            }
+        };
+
+        const refreshRag = async () => {
+            if (ragTab.value === 'evaluations') {
+                await Promise.all([loadGoldenDatasets(), loadEvaluationRuns()]);
+                if (selectedEvaluation.value) {
+                    await loadEvaluationDetail(selectedEvaluation.value.id, false);
+                }
+                scheduleEvaluationPoll();
+                return;
+            }
+            await Promise.all([loadRagDocuments(), loadRagTasks()]);
+            scheduleRagDocumentPoll();
+        };
+
+        const handleRagUploadFile = async (event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (!file) return;
+            ragUploadFile.value = file;
+            if (!ragUploadTitle.value) {
+                ragUploadTitle.value = file.name.replace(/\.[^.]+$/, '');
+            }
+            await submitRagUpload();
+        };
+
+        const submitRagUpload = async () => {
+            if (ragUploading.value || !ragUploadFile.value) return;
+            ragUploading.value = true;
+            try {
+                await APP_API.uploadRagDocument(backendUrl.value, ragUploadFile.value, {
+                    title: ragUploadTitle.value,
+                    tags: ragUploadTags.value
+                });
+                ragUploadFile.value = null;
+                ragUploadTitle.value = '';
+                ragUploadTags.value = '';
+                await loadRagDocuments(false);
+                showToast('文档已上传，后台处理中，默认不会启用', 'success');
+                scheduleRagDocumentPoll();
+            } catch (error) {
+                showToast(error.message || '上传知识库文档失败');
+            } finally {
+                ragUploading.value = false;
+            }
+        };
+
+        const toggleRagDocumentSelection = (docId) => {
+            if (safeRagSelectedDocIds.value.includes(docId)) {
+                ragSelectedDocIds.value = safeRagSelectedDocIds.value.filter(id => id !== docId);
+            } else {
+                ragSelectedDocIds.value = [...safeRagSelectedDocIds.value, docId];
+            }
+        };
+
+        const toggleAllRagDocuments = () => {
+            if (allRagDocumentsSelected.value) {
+                ragSelectedDocIds.value = [];
+            } else {
+                ragSelectedDocIds.value = safeRagDocuments.value.map(doc => doc.docId);
+            }
+        };
+
+        const setRagDocumentsEnabled = async (docIds, enabled) => {
+            const ids = (Array.isArray(docIds) ? docIds : [docIds]).filter(Boolean);
+            if (ids.length === 0) return;
+            try {
+                const result = await APP_API.updateRagDocumentStatus(backendUrl.value, ids, enabled);
+                await loadRagDocuments(false);
+                showToast(`${result.count || 0} 个文档已${enabled ? '启用' : '禁用'}`, 'success');
+            } catch (error) {
+                showToast(error.message || '更新启用状态失败');
+            }
+        };
+
+        const confirmDeleteRagDocuments = (docIds) => {
+            const ids = (Array.isArray(docIds) ? docIds : [docIds]).filter(Boolean);
+            if (ids.length === 0) return;
+            confirmTitle.value = '删除知识库文档';
+            confirmMessage.value = `确定删除 ${ids.length} 个文档吗？对应 Milvus 向量会同步清理。`;
+            confirmCallback = async () => {
+                showConfirmDialog.value = false;
+                confirmCallback = null;
+                try {
+                    await APP_API.deleteRagDocuments(backendUrl.value, ids);
+                    ragSelectedDocIds.value = safeRagSelectedDocIds.value.filter(id => !ids.includes(id));
+                    await loadRagDocuments(false);
+                    showToast('文档已删除，向量清理任务已执行', 'success');
+                } catch (error) {
+                    showToast(error.message || '删除文档失败');
+                }
+            };
+            showConfirmDialog.value = true;
+        };
+
+        const retryRagDocument = async (docId) => {
+            try {
+                await APP_API.retryRagDocument(backendUrl.value, docId);
+                await loadRagDocuments(false);
+                showToast('已重新触发处理任务', 'success');
+                scheduleRagDocumentPoll();
+            } catch (error) {
+                showToast(error.message || '重试失败');
+            }
+        };
+
+        const sendRagQuestion = async () => {
+            const question = ragChatInput.value.trim();
+            if (!question || ragChatLoading.value) return;
+            const history = safeRagChatMessages.value.slice(-8).map(item => ({ role: item.role, content: item.content }));
+            ragChatMessages.value = [
+                ...safeRagChatMessages.value,
+                { id: generateId(), role: 'user', content: question, timestamp: Date.now() }
+            ];
+            ragChatInput.value = '';
+            ragChatLoading.value = true;
+            const assistantMessage = {
+                id: generateId(),
+                role: 'assistant',
+                content: '',
+                sources: [],
+                unknown: false,
+                timestamp: Date.now()
+            };
+            ragChatMessages.value = [
+                ...safeRagChatMessages.value,
+                assistantMessage
+            ];
+            try {
+                const result = await APP_API.askRagKnowledge(backendUrl.value, {
+                    question,
+                    messages: history,
+                    callbacks: {
+                        onText: (_delta, fullText) => {
+                            assistantMessage.content = fullText;
+                        },
+                        onComplete: (payload) => {
+                            assistantMessage.content = payload.answer || assistantMessage.content || '当前知识库中未找到相关内容';
+                            assistantMessage.sources = safeArray(payload.sources);
+                            assistantMessage.unknown = !!payload.unknown;
+                        },
+                        onError: (message) => {
+                            if (message) console.warn('RAG 流式响应错误:', message);
+                        }
+                    }
+                });
+                assistantMessage.content = result.answer || assistantMessage.content || '当前知识库中未找到相关内容';
+                assistantMessage.sources = safeArray(result.sources);
+                assistantMessage.unknown = !!result.unknown;
+            } catch (error) {
+                showToast(error.message || '资料查询失败');
+                ragChatMessages.value = safeRagChatMessages.value.filter(item => item.id !== assistantMessage.id);
+            } finally {
+                ragChatLoading.value = false;
+            }
+        };
 
         // ===== UI 交互 =====
         const selectAgent = (agentId) => {
@@ -1064,7 +1413,6 @@ createApp({
         };
 
         const createNewChat = async () => {
-            if (!isAuthenticated.value) return;
             const existingNewChat = chatList.value.find(c => c.isNew);
             if (existingNewChat) {
                 currentChatId.value = existingNewChat.id;
@@ -1194,23 +1542,32 @@ createApp({
             authSubtitle,
             authSubmitLabel,
             userInitial,
+            userDisplayName,
+            userDisplayId,
             switchAuthMode,
             submitAuth,
             logout,
             workspaceMode,
             switchWorkspace,
             evaluationRuns,
+            safeEvaluationRuns,
             evaluationLoading,
             evaluationMetadata,
             selectedEvaluation,
+            goldenDatasets,
+            safeGoldenDatasets,
+            goldenDatasetsLoading,
+            goldenDatasetUploading,
+            selectedDatasetPreview,
+            fixedEvaluationEndpoint,
             completedEvaluationCount,
             runningEvaluationCount,
+            evaluationMetricOptions,
             evaluationMetricRows,
+            effectiveEvaluationModel,
             showEvaluationCreate,
             evaluationCreating,
             evaluationCreateError,
-            evaluationDatasetFile,
-            evaluationDatasetPreview,
             evaluationCreateForm,
             refreshEvaluations,
             openEvaluationDetail,
@@ -1219,6 +1576,11 @@ createApp({
             closeEvaluationCreate,
             handleEvaluationDataset,
             submitEvaluation,
+            loadGoldenDatasets,
+            previewGoldenDataset,
+            confirmDeleteGoldenDataset,
+            confirmDeleteEvaluation,
+            exportEvaluationReport,
             formatEvaluationDate,
             formatScore,
             formatPercent,
@@ -1226,6 +1588,41 @@ createApp({
             stageHeight,
             statusLabel,
             statusIcon,
+            ragTab,
+            switchRagTab,
+            ragDocuments,
+            ragDocumentsTotal,
+            ragDocumentsLoading,
+            ragSelectedDocIds,
+            ragFilters,
+            ragUploadFile,
+            ragUploadTitle,
+            ragUploadTags,
+            ragUploading,
+            ragTasks,
+            ragChatMessages,
+            safeRagDocuments,
+            safeRagSelectedDocIds,
+            safeRagTasks,
+            safeRagChatMessages,
+            ragChatInput,
+            ragChatLoading,
+            readyRagDocumentCount,
+            enabledRagDocumentCount,
+            activeRagTaskCount,
+            selectedReadyDocIds,
+            allRagDocumentsSelected,
+            ragStatusLabel,
+            ragStatusIcon,
+            refreshRag,
+            handleRagUploadFile,
+            submitRagUpload,
+            toggleRagDocumentSelection,
+            toggleAllRagDocuments,
+            setRagDocumentsEnabled,
+            confirmDeleteRagDocuments,
+            retryRagDocument,
+            sendRagQuestion,
             toast,
             showToast,
             hideToast,
@@ -1255,6 +1652,9 @@ createApp({
             removeFile,
             handleFileSelect,
             onEnterKey,
+            handleMessageKeydown,
+            handleRagQuestionKeydown,
+            handleRagFilterKeyup,
             sendMessage,
             stopMessage,
             toggleThinking,

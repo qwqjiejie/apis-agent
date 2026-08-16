@@ -1,1 +1,1 @@
-"""Authentication, anonymous access, and user isolation capabilities."""
+"""Fixed built-in user identity helpers."""

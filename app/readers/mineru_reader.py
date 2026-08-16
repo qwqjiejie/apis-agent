@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 logger = logging.getLogger("apis")
+MAX_MARKDOWN_LENGTH = 50000
 
 
 class MinerUReader:
@@ -133,7 +134,8 @@ class MinerUReader:
                             break
 
             if md_files:
-                content = md_files[0].read_text(encoding="utf-8")
+                with md_files[0].open("r", encoding="utf-8", errors="ignore") as source:
+                    content = source.read(MAX_MARKDOWN_LENGTH)
                 logger.info(f"[MinerU] 解析成功: {pdf_path.name} → {len(content)} 字符")
                 return content
 

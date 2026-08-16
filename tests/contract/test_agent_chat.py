@@ -12,7 +12,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from app.api.routes import chat_routes
 from app.bootstrap.container import ApplicationContainer
 from app.gateway.model_gateway import ModelGateway
-from app.modules.identity.auth import generate_token
 from app.modules.tasks.context import TaskContextManager
 
 
@@ -116,7 +115,6 @@ def test_v1_simple_chat_streams_text_and_complete(monkeypatch):
         response = client.post(
             "/api/v1/chat",
             json={"message": "今天天气"},
-            headers={"X-Anonymous-Id": "v1-test-user"},
         )
 
     assert response.status_code == 200
@@ -135,9 +133,9 @@ def test_v1_simple_chat_streams_text_and_complete(monkeypatch):
     }
     assert fake_agent.config["recursion_limit"] == 100
     assert "recursion_limit" not in fake_agent.config["configurable"]
-    assert fake_agent.config["configurable"]["user_id"] == "anon_v1-test-user"
+    assert fake_agent.config["configurable"]["user_id"] == "10000"
     assert len(saved_messages) == 1
-    assert saved_messages[0][0][3] == "anon_v1-test-user"
+    assert saved_messages[0][0][3] == "10000"
 
 
 def test_v5_same_conversation_uses_checkpointer_history(monkeypatch):
@@ -171,17 +169,15 @@ def test_v5_same_conversation_uses_checkpointer_history(monkeypatch):
     monkeypatch.setattr(
         chat_routes.store,
         "get_session_owner",
-        lambda session_id: "anon_v5-test-user",
+        lambda session_id: "10000",
     )
     monkeypatch.setattr(chat_routes.store, "touch_last_active", lambda session_id: None)
     monkeypatch.setattr(chat_routes.online_eval, "record", lambda record: None)
 
-    headers = {"X-Anonymous-Id": "v5-test-user"}
     with TestClient(test_app) as client:
         first = client.post(
             "/api/v1/chat",
             json={"message": "请记住我的代号是青竹"},
-            headers=headers,
         )
         conversation_id = first.headers["x-session-id"]
 
@@ -191,7 +187,6 @@ def test_v5_same_conversation_uses_checkpointer_history(monkeypatch):
                 "message": "我上一轮说的代号是什么？",
                 "conversationId": conversation_id,
             },
-            headers=headers,
         )
 
     first_text = "".join(
@@ -259,7 +254,7 @@ def test_v7_user_cannot_access_another_users_conversation(monkeypatch):
                 "message": "读取上一轮内容",
                 "conversationId": "session_owned_by_a",
             },
-            headers={"Authorization": f"Bearer {generate_token('user_b')}"},
+            headers={"Authorization": "Bearer forged-user"},
         )
 
     assert response.json()["code"] == 403

@@ -1,5 +1,5 @@
 import asyncio
-import io
+import hashlib
 import os
 import uuid
 from datetime import datetime, timezone
@@ -13,17 +13,20 @@ from app.config.settings import get_settings
 from app.common.exceptions import FileTooLargeError, UnsupportedFileTypeError, InvalidMimeTypeError
 from app.common.logger import logger
 from app.modules.documents.events import event_bus
-from app.modules.documents.status import DocumentStatus, compute_file_hash
+from app.modules.documents.status import DocumentStatus
 from app.infrastructure.milvus.vector_store import vector_store
 from app.infrastructure.minio.client import create_minio_client, ensure_bucket
 from app.infrastructure.postgres.models.file import AiFileInfo, FileInfoRepo
-from app.modules.documents.chunking import split_text
+from app.modules.documents.chunking import split_markdown_by_headings, split_text
 from app.modules.documents.parsing import (
     get_file_type,
     is_supported,
     parse_file,
     validate_mime_type,
 )
+
+UPLOAD_STREAM_CHUNK_SIZE = 1024 * 1024
+
 
 class FileService:
 
@@ -87,14 +90,10 @@ class FileService:
         if not mime_valid:
             raise InvalidMimeTypeError(expected_mime, file.content_type or "")
 
-        content = await file.read()
-        file_size = len(content)
-        if file_size > get_settings().max_upload_size_mb * 1024 * 1024:
-            raise FileTooLargeError(get_settings().max_upload_size_mb)
+        file_id = str(uuid.uuid4())
+        local_path, file_size, file_hash = await self._receive_upload(file, file_id, original_name)
 
         # SHA-256 deduplication check
-        file_hash = compute_file_hash(content)
-        file_id = str(uuid.uuid4())
         dup_result = await asyncio.to_thread(
             self._check_duplicate,
             file_hash,
@@ -102,6 +101,7 @@ class FileService:
             user_id,
         )
         if dup_result:
+            self._remove_local(local_path)
             logger.info(f"[Document] 去重跳过: {original_name} (hash={file_hash[:16]})")
             return dup_result
 
@@ -111,7 +111,6 @@ class FileService:
         minio_path = ""
         await event_bus.publish(file_id, DocumentStatus.STORING.value, message="存储中...", progress=20)
 
-        local_path = self._save_local(file_id, original_name, content)
         try:
             minio = self._get_minio()
             if minio:
@@ -119,10 +118,13 @@ class FileService:
                     self._ensure_bucket()
                     date_prefix = datetime.now().strftime("%Y-%m-%d")
                     obj_name = f"upload_file/{date_prefix}/{original_name}"
-                    minio.put_object(
-                        get_settings().minio_bucket, obj_name,
-                        data=io.BytesIO(content), length=file_size,
-                    )
+                    with open(local_path, "rb") as source:
+                        minio.put_object(
+                            get_settings().minio_bucket,
+                            obj_name,
+                            data=source,
+                            length=file_size,
+                        )
                     minio_path = obj_name
                 except S3Error as e:
                     logger.error(f"MinIO 上传失败: {e}")
@@ -143,7 +145,7 @@ class FileService:
             if extracted_text and embedding_available() and self._vector_store.ready:
                 await event_bus.publish(file_id, DocumentStatus.SPLITTING.value, message="正在文本分块...", progress=60)
                 await event_bus.publish(file_id, DocumentStatus.INDEXING.value, message="正在写入向量索引...", progress=75)
-                embed_flag = await self._vectorize_async(file_id, extracted_text)
+                embed_flag = await self._vectorize_async(file_id, extracted_text, file_type=file_type)
         finally:
             self._remove_local(local_path)
 
@@ -241,18 +243,26 @@ class FileService:
             pass
         return None
 
-    def _vectorize(self, file_id: str, text: str) -> int:
-        chunks = split_text(text)
+    def _vectorize(self, file_id: str, text: str, *, file_type: str = "") -> int:
+        chunks = split_markdown_by_headings(text) if file_type in {"pdf", "md", "markdown"} else split_text(text)
         if not chunks:
             return 0
-        vectors = embed_texts(chunks)
-        if not vectors:
-            return 0
-        return self._vector_store.insert_chunks(file_id, chunks, vectors)
+        vector_count = 0
+        batch_size = max(1, get_settings().rag_embed_batch_size)
+        for start in range(0, len(chunks), batch_size):
+            batch = chunks[start:start + batch_size]
+            vectors = embed_texts(batch)
+            if not vectors:
+                return 0
+            inserted = self._vector_store.insert_chunks(file_id, batch, vectors, start_chunk_idx=start)
+            if inserted <= 0:
+                return 0
+            vector_count += inserted
+        return vector_count
 
-    async def _vectorize_async(self, file_id: str, text: str) -> int:
+    async def _vectorize_async(self, file_id: str, text: str, *, file_type: str = "") -> int:
         """Vectorize asynchronously in a thread pool to avoid blocking the event loop."""
-        return await asyncio.to_thread(self._vectorize, file_id, text)
+        return await asyncio.to_thread(self._vectorize, file_id, text, file_type=file_type)
 
     def _remove_local(self, path: str):
         try:
@@ -260,12 +270,31 @@ class FileService:
         except OSError:
             pass
 
-    def _save_local(self, file_id: str, filename: str, content: bytes) -> str:
+    async def _receive_upload(self, file: UploadFile, file_id: str, filename: str) -> tuple[str, int, str]:
         self._upload_dir.mkdir(parents=True, exist_ok=True)
         ext = os.path.splitext(filename)[1]
         save_path = self._upload_dir / f"{file_id}{ext}"
-        save_path.write_bytes(content)
-        return str(save_path)
+        tmp_path = save_path.with_suffix(save_path.suffix + ".part")
+        file_hash = hashlib.sha256()
+        file_size = 0
+        max_upload_size_mb = get_settings().max_upload_size_mb
+        max_size_bytes = max_upload_size_mb * 1024 * 1024 if max_upload_size_mb > 0 else 0
+        try:
+            with tmp_path.open("wb") as target:
+                while True:
+                    chunk = await file.read(UPLOAD_STREAM_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    file_size += len(chunk)
+                    if max_size_bytes and file_size > max_size_bytes:
+                        raise FileTooLargeError(max_upload_size_mb)
+                    file_hash.update(chunk)
+                    target.write(chunk)
+            tmp_path.replace(save_path)
+        except Exception:
+            self._remove_local(str(tmp_path))
+            raise
+        return str(save_path), file_size, file_hash.hexdigest()
 
     # ---- list ----
 

@@ -12,7 +12,7 @@ from app.modules.documents.service import file_service
 from app.common.response import ok, ok_paged, error
 from app.common.streaming import make_sse
 from app.modules.identity.auth import get_current_user_id
-from app.modules.documents.qa import answer_from_document
+from app.modules.documents.qa import answer_from_document, stream_answer_from_document
 
 router = APIRouter(prefix="/file", tags=["file"])
 
@@ -93,16 +93,34 @@ async def file_upload_and_ask(
 
 @router.post("/ask")
 async def file_ask(req: FileAskRequest, request: Request):
-    result = await _answer_file_question(
-        file_id=req.fileId,
-        question=req.question,
-        top_k=req.topK,
-        return_context=req.returnContext,
+    content = await run_in_threadpool(
+        file_service.get_content,
+        req.fileId,
         user_id=get_current_user_id(request),
     )
-    if result is None:
+    if not content or not content.get("extractedText"):
         return error(404, "文件不存在或未解析出文本")
-    return ok(result)
+    full_text = content.get("extractedText") or ""
+    file_name = content.get("fileName", "")
+
+    async def event_generator():
+        async for event in stream_answer_from_document(
+            question=req.question,
+            file_id=req.fileId,
+            full_text=full_text,
+            top_k=req.topK,
+            include_context=req.returnContext,
+        ):
+            if event.get("type") == "complete":
+                event.update({
+                    "fileId": req.fileId,
+                    "fileName": file_name,
+                    "question": req.question,
+                })
+            yield make_sse(json.dumps(event, ensure_ascii=False))
+        yield make_sse("[DONE]")
+
+    return EventSourceResponse(event_generator())
 
 
 @router.post("/info")
