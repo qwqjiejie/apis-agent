@@ -68,7 +68,12 @@ async def run(args: argparse.Namespace) -> Path | None:
     for index, sample in enumerate(samples, 1):
         try:
             completed = await complete_sample(sample)
-            case = await evaluate_sample(completed, metrics, args.threshold)
+            case = await evaluate_sample(
+                completed,
+                metrics,
+                args.threshold,
+                selected_metrics={"context_recall", "answer_relevancy"},
+            )
         except Exception as exc:
             logger.exception("样本 %s 执行失败", sample.sample_id)
             case = {

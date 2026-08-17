@@ -1,6 +1,7 @@
 import json
 import asyncio
 import threading
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,16 @@ from app.evaluation.ragas_runner import (
     build_report,
     evaluate_sample,
     load_ragas_dataset,
+    _ragas_judge_model_kwargs,
 )
 from app.modules.evaluations.rag_service import (
     RagEvaluationService,
+    _progress_percentage,
+    _runner_lease,
     _url_path,
     build_runtime_model_config,
     build_stage_scores,
+    default_rag_evaluation_endpoint,
 )
 from app.modules.evaluations.rag_service import GoldenDatasetService, normalize_metric_names
 
@@ -88,6 +93,118 @@ def test_report_sorts_optimization_plan_by_score(tmp_path: Path):
     assert report["summary"]["context_recall"]["passed"] is False
 
 
+def test_report_marks_partial_metric_coverage_as_incomplete(tmp_path: Path):
+    cases = [
+        {
+            "metrics": {
+                "answer_relevancy": {"score": 0.95},
+                "context_recall": {"score": None, "reason": "TimeoutError"},
+            }
+        }
+    ]
+
+    report = build_report(
+        cases=cases,
+        dataset_path=tmp_path / "dataset.json",
+        threshold=0.7,
+        judge_model="judge-model",
+        ragas_version="0.4.3",
+        expected_metrics={"answer_relevancy", "context_recall"},
+        total_cases=2,
+    )
+
+    relevancy = report["summary"]["answer_relevancy"]
+    assert relevancy["average"] == 0.95
+    assert relevancy["coverage"] == 0.5
+    assert relevancy["full_coverage"] is False
+    assert relevancy["passed"] is False
+    assert report["summary"]["context_recall"]["failed_cases"] == 2
+
+
+def test_report_summary_uses_expected_metrics_only(tmp_path: Path):
+    report = build_report(
+        cases=[
+            {
+                "metrics": {
+                    "faithfulness": {"score": 0.9},
+                    "context_precision_without_reference": {"score": 0.8},
+                    "factual_correctness": {"score": 0.7},
+                }
+            }
+        ],
+        dataset_path=tmp_path / "dataset.json",
+        threshold=0.7,
+        judge_model="judge-model",
+        ragas_version="0.4.3",
+        expected_metrics={"faithfulness", "context_precision_without_reference"},
+    )
+
+    assert set(report["summary"]) == {
+        "faithfulness",
+        "context_precision_without_reference",
+    }
+
+
+def test_ragas_judge_model_kwargs_enforce_compact_json_prompt():
+    class FakeSettings:
+        ragas_judge_max_tokens = 256
+        ragas_judge_disable_thinking = True
+        ragas_judge_system_prompt = ""
+
+    kwargs = _ragas_judge_model_kwargs(FakeSettings())
+
+    assert kwargs["temperature"] == 0
+    assert kwargs["max_tokens"] == 256
+    assert kwargs["extra_body"] == {"enable_thinking": False}
+    assert "只输出合法 JSON" in kwargs["system_prompt"]
+    assert '{"reason":"一句话理由","score":0.0}' in kwargs["system_prompt"]
+
+
+def test_overall_score_requires_complete_metric_coverage(tmp_path: Path):
+    service = RagEvaluationService(root=tmp_path / "runs")
+
+    score = service._weighted_overall(
+        {
+            "answer_relevancy": {
+                "average": 0.95,
+                "full_coverage": False,
+            },
+            "context_recall": {
+                "average": 1.0,
+                "full_coverage": True,
+            },
+        },
+        {},
+    )
+
+    assert score is None
+
+
+def test_overall_score_uses_only_selected_metrics(tmp_path: Path):
+    service = RagEvaluationService(root=tmp_path / "runs")
+
+    score = service._weighted_overall(
+        {
+            "faithfulness": {
+                "average": 0.8,
+                "full_coverage": True,
+            },
+            "answer_relevancy": {
+                "average": 0.4,
+                "full_coverage": True,
+            },
+            "context_recall": {
+                "average": None,
+                "full_coverage": False,
+            },
+        },
+        {},
+        selected_metrics={"faithfulness", "answer_relevancy"},
+    )
+
+    assert score == pytest.approx(0.6)
+
+
 def test_sample_without_reference_only_runs_reference_free_metrics():
     class FakeResult:
         value = 0.8
@@ -121,6 +238,44 @@ def test_sample_without_reference_only_runs_reference_free_metrics():
         "answer_relevancy",
         "context_precision_without_reference",
     }
+
+
+@pytest.mark.asyncio
+async def test_metric_timeout_is_recorded_and_next_metric_continues(monkeypatch):
+    class FakeResult:
+        value = 0.8
+        reason = "ok"
+
+    class SlowMetric:
+        async def ascore(self, **kwargs):
+            await asyncio.sleep(0.05)
+            return FakeResult()
+
+    class FastMetric:
+        async def ascore(self, **kwargs):
+            return FakeResult()
+
+    monkeypatch.setattr("app.evaluation.ragas_runner._metric_timeout_seconds", lambda: 0.01)
+    sample = RagEvaluationSample(
+        sample_id="sample-1",
+        user_input="question",
+        response="answer",
+        retrieved_contexts=["context"],
+    )
+
+    result = await evaluate_sample(
+        sample,
+        {
+            "faithfulness": SlowMetric(),
+            "answer_relevancy": FastMetric(),
+        },
+        threshold=0.7,
+        selected_metrics={"faithfulness", "answer_relevancy"},
+    )
+
+    assert result["metrics"]["faithfulness"]["score"] is None
+    assert "TimeoutError" in result["metrics"]["faithfulness"]["reason"]
+    assert result["metrics"]["answer_relevancy"]["score"] == 0.8
 
 
 def test_stage_scores_prefer_reference_based_ranking_metric():
@@ -198,6 +353,11 @@ def test_public_metric_names_map_to_ragas_metric_keys():
     assert "factual_correctness" in selected
 
 
+def test_unsupported_metric_names_are_rejected():
+    with pytest.raises(ValueError, match="不支持的 RAGAS 指标"):
+        normalize_metric_names(["not_a_metric"])
+
+
 def test_runtime_model_config_accepts_optional_overrides():
     config = build_runtime_model_config(
         model_url="https://model.example.com/v1",
@@ -211,9 +371,28 @@ def test_runtime_model_config_accepts_optional_overrides():
     assert config["baseUrlSource"] == "request"
 
 
+def test_default_rag_evaluation_endpoint_targets_local_backend(monkeypatch):
+    class FakeSettings:
+        server_host = "0.0.0.0"
+        server_port = 8080
+
+    monkeypatch.setattr(
+        "app.modules.evaluations.rag_service.get_settings",
+        lambda: FakeSettings(),
+    )
+
+    assert default_rag_evaluation_endpoint() == "http://127.0.0.1:8080/api/v1/rag/chat"
+
+
 def test_url_path_removes_scheme_host_and_port():
     assert _url_path("http://0.0.0.0:8081/api/v1/rag/chat") == "/api/v1/rag/chat"
     assert _url_path("https://rag.example.com/query?tenant=demo") == "/query?tenant=demo"
+
+
+def test_progress_percentage_tracks_each_sample_for_large_dataset():
+    assert _progress_percentage(1, 200) == 0.5
+    assert _progress_percentage(2, 200) == 1
+    assert _progress_percentage(199, 200) == 99.5
 
 
 @pytest.mark.asyncio
@@ -550,7 +729,7 @@ def test_failed_evaluation_can_resume_with_new_model_config(tmp_path: Path, monk
 
     assert resumed["status"] == "queued"
     assert raw_record["status"] == "queued"
-    assert raw_record["progress"] == 24
+    assert raw_record["progress"] == 25
     assert raw_record["error"] is None
     assert raw_record["completedAt"] is None
     assert raw_record["modelConfig"]["apiKey"] == "new-key"
@@ -564,6 +743,292 @@ def test_sample_worker_count_is_limited_by_task_concurrency(tmp_path: Path):
     assert service._sample_worker_count({"concurrency": 3}, total=10) == 3
     assert service._sample_worker_count({"concurrency": 30}, total=25) == 20
     assert service._sample_worker_count({"concurrency": 8}, total=2) == 2
+
+
+@pytest.mark.asyncio
+async def test_database_execution_uses_configured_concurrency(tmp_path: Path, monkeypatch):
+    service = RagEvaluationService(root=tmp_path / "unused")
+    payloads = [{"case": {"sampleId": str(index)}} for index in range(6)]
+    active = 0
+    max_active = 0
+
+    monkeypatch.setattr(service, "_database_worker_count", lambda evaluation_id: 3)
+    monkeypatch.setattr(service, "_refresh_database_progress", lambda evaluation_id: None)
+    monkeypatch.setattr(service, "_finish_database_evaluation", lambda evaluation_id: None)
+
+    def fake_claim(evaluation_id):
+        return payloads.pop(0) if payloads else None
+
+    async def fake_execute(payload):
+        nonlocal active, max_active
+        active += 1
+        max_active = max(max_active, active)
+        await asyncio.sleep(0.01)
+        active -= 1
+
+    monkeypatch.setattr(service, "_claim_next_database_case", fake_claim)
+    monkeypatch.setattr(service, "_execute_database_case", fake_execute)
+
+    await service._execute_database("eval1")
+
+    assert max_active == 3
+
+
+@pytest.mark.asyncio
+async def test_database_case_uses_requested_judge_model_config(tmp_path: Path, monkeypatch):
+    service = RagEvaluationService(root=tmp_path / "unused")
+    captured = {}
+
+    def fake_build_runtime(model_config=None):
+        captured["runtime_model_config"] = model_config
+        return None, None, {"faithfulness": object()}
+
+    async def fake_complete(sample, model_config=None, log_context=None):
+        captured["complete_model_config"] = model_config
+        return sample
+
+    async def fake_evaluate(
+        sample,
+        metrics,
+        threshold,
+        selected_metrics=None,
+        runtime_log_context=None,
+    ):
+        captured["judge_model_log"] = runtime_log_context["judge_model"]
+        return {
+            "id": sample.sample_id,
+            "user_input": sample.user_input,
+            "response": sample.response,
+            "retrieved_contexts": sample.retrieved_contexts,
+            "reference": sample.reference,
+            "metrics": {"faithfulness": {"score": 0.9, "passed": True}},
+        }
+
+    monkeypatch.setattr("app.modules.evaluations.rag_service._build_ragas_runtime", fake_build_runtime)
+    monkeypatch.setattr("app.modules.evaluations.rag_service.complete_sample", fake_complete)
+    monkeypatch.setattr("app.modules.evaluations.rag_service.evaluate_sample", fake_evaluate)
+    monkeypatch.setattr(service, "_write_database_case_success", lambda *args, **kwargs: None)
+
+    await service._execute_database_case(
+        {
+            "task": {
+                "id": "eval1",
+                "threshold": 0.7,
+                "ragEndpoint": None,
+                "selectedMetrics": ["faithfulness"],
+                "modelConfig": {
+                    "apiKey": "requested-key",
+                    "baseUrl": "https://judge.example.com/v1",
+                    "model": "judge-v2",
+                },
+                "models": {"judge": {"model": "judge-v2"}},
+            },
+            "case": {
+                "caseId": "case-1",
+                "sampleId": "sample-1",
+                "index": 1,
+                "question": "问题",
+                "reference": "答案",
+                "referenceContexts": ["上下文"],
+                "response": "回答",
+                "retrievedContexts": ["上下文"],
+                "difficulty": "",
+                "category": "",
+                "questionType": "",
+                "sourceMode": "pipeline",
+            },
+        }
+    )
+
+    expected = {
+        "api_key": "requested-key",
+        "base_url": "https://judge.example.com/v1",
+        "model": "judge-v2",
+    }
+    assert captured["complete_model_config"] == expected
+    assert captured["runtime_model_config"] == expected
+    assert captured["judge_model_log"] == "judge-v2"
+
+
+@pytest.mark.asyncio
+async def test_database_create_from_dataset_preserves_requested_concurrency(
+    tmp_path: Path,
+    monkeypatch,
+):
+    service = RagEvaluationService(root=tmp_path / "unused")
+    captured = {}
+
+    monkeypatch.setattr(
+        RagEvaluationService,
+        "_use_database",
+        property(lambda self: True),
+    )
+    monkeypatch.setattr(
+        "app.modules.evaluations.rag_service.build_runtime_model_config",
+        lambda **kwargs: {
+            "baseUrl": "https://model.example.com/v1",
+            "apiKey": "key",
+            "model": "judge",
+            "baseUrlSource": "request",
+            "apiKeySource": "request",
+            "modelSource": "request",
+        },
+    )
+
+    def fake_create_database_evaluation(**kwargs):
+        captured.update(kwargs)
+        return {"id": "eval-db", "status": "queued"}
+
+    monkeypatch.setattr(service, "_create_database_evaluation", fake_create_database_evaluation)
+
+    created = await service.create_from_dataset(
+        user_id="user-a",
+        name="db eval",
+        dataset={
+            "id": "dataset-1",
+            "name": "golden.json",
+            "items": [
+                {
+                    "id": "sample-1",
+                    "question": "问题",
+                    "ground_truth": "答案",
+                    "contexts": ["上下文"],
+                }
+            ],
+        },
+        rag_endpoint="http://localhost:8080/api/v1/rag/chat",
+        metrics=["faithfulness"],
+        concurrency=7,
+    )
+
+    assert created["id"] == "eval-db"
+    assert captured["concurrency"] == 7
+
+
+def test_running_evaluation_with_active_runner_is_not_reclaimed(tmp_path: Path):
+    service = RagEvaluationService(root=tmp_path / "rag_runs")
+    record = {
+        "id": "eval1",
+        "userId": "user-a",
+        "name": "active eval",
+        "status": "running",
+        "progress": 0,
+        "threshold": 0.7,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "completedAt": None,
+        "error": None,
+        "runner": _runner_lease("runner-a"),
+        "models": {"judge": {"model": "judge"}, "framework": {"version": "test"}},
+        "dataset": {
+            "name": "dataset.json",
+            "sampleCount": 1,
+            "referenceCount": 1,
+            "referenceCoverage": 1.0,
+            "sizeBytes": 1,
+            "samples": [],
+        },
+        "partialCases": [],
+        "overallScore": None,
+        "stages": [],
+        "metricDefinitions": {},
+        "report": None,
+    }
+    service._write(record)
+
+    claimed = service._claim_execution("eval1", "runner-b")
+    stored = service._read_path(service.root / "eval1.json")
+
+    assert claimed is None
+    assert stored["runner"]["id"] == "runner-a"
+
+
+def test_stale_runner_can_be_reclaimed(tmp_path: Path):
+    service = RagEvaluationService(root=tmp_path / "rag_runs")
+    record = {
+        "id": "eval1",
+        "userId": "user-a",
+        "name": "stale eval",
+        "status": "running",
+        "progress": 0,
+        "threshold": 0.7,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "completedAt": None,
+        "error": None,
+        "runner": {
+            "id": "runner-a",
+            "heartbeatAt": "2026-01-01T00:00:00+00:00",
+            "expiresAt": (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(),
+        },
+        "models": {"judge": {"model": "judge"}, "framework": {"version": "test"}},
+        "dataset": {
+            "name": "dataset.json",
+            "sampleCount": 1,
+            "referenceCount": 1,
+            "referenceCoverage": 1.0,
+            "sizeBytes": 1,
+            "samples": [],
+        },
+        "partialCases": [],
+        "overallScore": None,
+        "stages": [],
+        "metricDefinitions": {},
+        "report": None,
+    }
+    service._write(record)
+
+    claimed = service._claim_execution("eval1", "runner-b")
+
+    assert claimed is not None
+    assert claimed["runner"]["id"] == "runner-b"
+    assert claimed["status"] == "running"
+
+
+def test_partial_case_persist_merges_latest_file_state(tmp_path: Path):
+    service = RagEvaluationService(root=tmp_path / "rag_runs")
+    record = {
+        "id": "eval1",
+        "userId": "user-a",
+        "name": "merge eval",
+        "status": "running",
+        "progress": 20,
+        "threshold": 0.7,
+        "createdAt": "2026-01-01T00:00:00+00:00",
+        "startedAt": "2026-01-01T00:00:00+00:00",
+        "completedAt": None,
+        "error": None,
+        "runner": _runner_lease("runner-a"),
+        "models": {"judge": {"model": "judge"}, "framework": {"version": "test"}},
+        "dataset": {
+            "name": "dataset.json",
+            "sampleCount": 3,
+            "referenceCount": 3,
+            "referenceCoverage": 1.0,
+            "sizeBytes": 1,
+            "samples": [],
+        },
+        "partialCases": [{"id": "sample-1", "metrics": {}}],
+        "overallScore": None,
+        "stages": [],
+        "metricDefinitions": {},
+        "report": None,
+    }
+    service._write(record)
+    stale_record = dict(record)
+    stale_record["partialCases"] = []
+
+    updated, cases_by_id = service._persist_partial_cases(
+        evaluation_id="eval1",
+        runner_id="runner-a",
+        record=stale_record,
+        cases_by_id={"sample-2": {"id": "sample-2", "metrics": {}}},
+        sample_ids=["sample-1", "sample-2", "sample-3"],
+    )
+
+    assert [case["id"] for case in updated["partialCases"]] == ["sample-1", "sample-2"]
+    assert sorted(cases_by_id) == ["sample-1", "sample-2"]
+    assert updated["progress"] == 66.67
 
 
 @pytest.mark.asyncio

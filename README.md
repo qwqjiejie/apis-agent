@@ -494,9 +494,9 @@ Ragas 入口默认使用 `app/evaluation/datasets/ragas_smoke_dataset.json` 验�
 裁判模型由 `RAGAS_JUDGE_MODEL` 独立指定，API key 和 base URL 复用主模型配置；留空时
 回退到 `LLM_MODEL`。正式黄金集可使用 `user_input`、`response`、
 `retrieved_contexts`、`reference` 字段，也兼容现有 deepEval 数据的 `input`、
-`actual_output`、`retrieval_context`、`expected_output` 字段。缺少 `reference` 时运行
-Faithfulness、Answer Relevancy 和无参考 Context Precision；提供 `reference` 后自动增加
-带参考 Context Precision、Context Recall 和 Factual Correctness。JSON 报告保存在
+`actual_output`、`retrieval_context`、`expected_output` 字段。创建测评时可手动勾选
+Faithfulness、Answer Relevancy、Context Precision、Context Recall 和 Answer Correctness。
+缺少 `reference` 时只能运行不依赖黄金答案的指标。JSON 报告保存在
 `DATA_DIR/EVALUATION_RESULTS_DIR/ragas_eval_results.json`，每个指标都包含问题归属、
 优化思想和可执行动作，并按低分优先生成汇总优化计划。
 完整的数据格式、指标解释和调优决策树见

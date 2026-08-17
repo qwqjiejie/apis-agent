@@ -2746,11 +2746,12 @@ textarea::placeholder {
     margin-top: 18px;
 }
 .rag-case-table {
-    min-width: 980px;
+    min-width: 1080px;
 }
-.rag-case-table th:first-child { width: 25%; }
-.rag-case-table th:nth-child(2) { width: 25%; }
-.rag-case-table th:nth-child(3) { width: 25%; }
+.rag-case-table th:first-child { width: 12%; }
+.rag-case-table th:nth-child(2) { width: 24%; }
+.rag-case-table th:nth-child(3) { width: 22%; }
+.rag-case-table th:nth-child(4) { width: 24%; }
 .rag-case-table td {
     vertical-align: top;
     max-height: 120px;

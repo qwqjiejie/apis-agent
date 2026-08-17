@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import csv
 import io
 import json
@@ -17,6 +18,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
+from sqlalchemy import func, select
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
+
 from app.config.settings import get_settings
 from app.evaluation.ragas_advice import METRIC_DEFINITIONS
 from app.evaluation.ragas_runner import (
@@ -28,6 +36,11 @@ from app.evaluation.ragas_runner import (
     evaluate_sample,
     parse_ragas_dataset,
 )
+from app.infrastructure.postgres.database import get_engine, session_scope
+from app.infrastructure.postgres.models.evaluation import (
+    AiRagEvaluation,
+    AiRagEvaluationCase,
+)
 
 
 logger = logging.getLogger("apis")
@@ -35,9 +48,18 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 logging.getLogger("openai").setLevel(logging.WARNING)
 FINAL_STATUSES = {"completed", "failed"}
-DEFAULT_RAG_EVALUATION_ENDPOINT = "http://0.0.0.0:8081/api/v1/rag/chat"
+DEFAULT_RAG_EVALUATION_PATH = "/api/v1/rag/chat"
+DEFAULT_RAGAS_EVALUATION_METRICS = (
+    "faithfulness",
+    "answer_relevancy",
+    "context_precision_without_reference",
+    "context_precision_with_reference",
+    "context_recall",
+    "factual_correctness",
+)
 ALLOWED_DIFFICULTIES = {"easy", "medium", "hard"}
 ALLOWED_QUESTION_TYPES = {"factual", "reasoning", "comparative", "procedural", "conceptual"}
+RUNNER_LEASE_SECONDS = 15 * 60
 
 PUBLIC_METRIC_ALIASES = {
     "faithfulness": {"faithfulness"},
@@ -93,6 +115,52 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _now_dt() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _dt_iso(value: datetime | str | None) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return value
+    return value.isoformat()
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _runner_lease(runner_id: str) -> dict[str, str]:
+    now = datetime.now(timezone.utc)
+    return {
+        "id": runner_id,
+        "heartbeatAt": now.isoformat(),
+        "expiresAt": datetime.fromtimestamp(
+            now.timestamp() + RUNNER_LEASE_SECONDS,
+            timezone.utc,
+        ).isoformat(),
+    }
+
+
+def _runner_lease_active(runner: Any) -> bool:
+    if not isinstance(runner, dict) or not runner.get("id"):
+        return False
+    expires_at = runner.get("expiresAt")
+    if isinstance(expires_at, (int, float)):
+        return float(expires_at) > datetime.now(timezone.utc).timestamp()
+    parsed = _parse_datetime(expires_at)
+    return bool(parsed and parsed > datetime.now(timezone.utc))
+
+
 def _package_version(package: str) -> str:
     try:
         return version(package)
@@ -104,9 +172,17 @@ def _safe_id(value: str) -> bool:
     return bool(value) and value.replace("-", "").isalnum()
 
 
+def default_rag_evaluation_endpoint() -> str:
+    settings = get_settings()
+    host = settings.server_host
+    if host in {"", "0.0.0.0", "::"}:
+        host = "127.0.0.1"
+    return f"http://{host}:{settings.server_port}{DEFAULT_RAG_EVALUATION_PATH}"
+
+
 def normalize_metric_names(metrics: list[str] | tuple[str, ...] | None) -> set[str]:
     if not metrics:
-        return set(METRIC_DEFINITIONS)
+        return set(DEFAULT_RAGAS_EVALUATION_METRICS)
     selected: set[str] = set()
     for metric in metrics:
         key = str(metric).strip().lower().replace("-", "_")
@@ -117,6 +193,45 @@ def normalize_metric_names(metrics: list[str] | tuple[str, ...] | None) -> set[s
             raise ValueError(f"不支持的 RAGAS 指标: {metric}")
         selected.update(aliases)
     return selected
+
+
+def _supported_metric_names(
+    metrics: list[str] | tuple[str, ...] | set[str] | None,
+) -> list[str]:
+    if not metrics:
+        return list(METRIC_DEFINITIONS)
+    supported = [str(metric) for metric in metrics if str(metric) in METRIC_DEFINITIONS]
+    return supported or list(METRIC_DEFINITIONS)
+
+
+def _progress_percentage(done: int, total: int) -> float:
+    if total <= 0:
+        return 100.0 if done else 0.0
+    percentage = max(0.0, min(100.0, done / total * 100))
+    return round(percentage, 2)
+
+
+def _record_sample_progress(record: dict[str, Any]) -> dict[str, int | float]:
+    sample_cases = record.get("sampleCases")
+    if isinstance(sample_cases, dict):
+        total = int(sample_cases.get("total") or record.get("dataset", {}).get("sampleCount") or 0)
+        done = int(sample_cases.get("completed") or 0) + int(sample_cases.get("failed") or 0)
+        if record.get("status") == "completed":
+            done = total
+        return {
+            "completedSamples": done,
+            "totalSamples": total,
+            "progress": _progress_percentage(done, total),
+        }
+    total = int(record.get("dataset", {}).get("sampleCount") or 0)
+    done = len(record.get("partialCases") or [])
+    if record.get("status") == "completed":
+        done = total
+    return {
+        "completedSamples": done,
+        "totalSamples": total,
+        "progress": _progress_percentage(done, total),
+    }
 
 
 def _contexts_from_cell(value: Any) -> list[str]:
@@ -365,8 +480,8 @@ def build_model_snapshot(model_config: dict[str, Any] | None = None) -> dict[str
             "label": "Embedding 模型",
             "model": settings.embedding_model,
             "dimensions": settings.embedding_dim,
-            "apiBase": runtime_model["baseUrl"],
-            "apiBaseSource": runtime_model["baseUrlSource"],
+            "apiBase": settings.resolved_embedding_base_url,
+            "apiBaseSource": "embedding_config" if settings.embedding_base_url else "main_config",
         },
         "judge": {
             "label": "Ragas 裁判模型",
@@ -394,28 +509,62 @@ def build_stage_scores(summary: dict[str, dict], threshold: float) -> list[dict]
     for definition in STAGE_DEFINITIONS:
         values = []
         used_metrics = []
+        full_coverage = True
         for metric in definition["metrics"]:
             metric_summary = summary.get(metric)
             average = metric_summary.get("average") if metric_summary else None
             if average is not None:
                 values.append(float(average))
                 used_metrics.append(metric)
+                full_coverage = full_coverage and bool(
+                    metric_summary.get("full_coverage", True)
+                )
                 if definition["id"] == "ranking":
                     break
         score = sum(values) / len(values) if values else None
+        if score is None:
+            status = "not_available"
+        elif not full_coverage or score < threshold:
+            status = "needs_attention"
+        else:
+            status = "passed"
         stages.append({
             "id": definition["id"],
             "label": definition["label"],
             "description": definition["description"],
             "score": score,
-            "status": (
-                "not_available"
-                if score is None
-                else "passed" if score >= threshold else "needs_attention"
-            ),
+            "status": status,
             "metrics": used_metrics,
+            "fullCoverage": full_coverage if used_metrics else False,
         })
     return stages
+
+
+def _incomplete_metric_names(
+    summary: dict[str, dict],
+    selected_metrics: list[str] | tuple[str, ...] | set[str] | None,
+) -> list[str]:
+    selected = set(selected_metrics or summary)
+    return [
+        metric
+        for metric, item in summary.items()
+        if metric in selected and not item.get("full_coverage", False)
+    ]
+
+
+def _evaluation_warning_message(
+    *,
+    failed_count: int,
+    summary: dict[str, dict],
+    selected_metrics: list[str] | tuple[str, ...] | set[str] | None,
+) -> str | None:
+    messages = []
+    if failed_count:
+        messages.append(f"{failed_count} 条样本执行失败")
+    incomplete = _incomplete_metric_names(summary, selected_metrics)
+    if incomplete:
+        messages.append("Ragas 指标未完整执行: " + ", ".join(incomplete))
+    return "；".join(messages) if messages else None
 
 
 def _build_ragas_runtime(model_config: dict[str, Any] | None = None) -> tuple[Any, Any, dict[str, Any]]:
@@ -550,16 +699,65 @@ class RagEvaluationService:
     def root(self) -> Path:
         return self._root or get_settings().evaluation_results_path / "rag_runs"
 
+    @property
+    def _use_database(self) -> bool:
+        return self._root is None
+
     def initialize(self) -> None:
+        if self._use_database:
+            self._initialize_database()
+            return
         self.root.mkdir(parents=True, exist_ok=True)
         for path in self.root.glob("*.json"):
             record = self._read_path(path)
             if record and record.get("status") in {"queued", "running"}:
+                if (
+                    record.get("status") == "running"
+                    and _runner_lease_active(record.get("runner"))
+                ):
+                    logger.warning(
+                        "RAG 测评 %s 已有活跃 runner，启动恢复暂不重复调度",
+                        record.get("id"),
+                    )
+                    continue
                 record["status"] = "queued"
                 record["error"] = None
                 record["completedAt"] = None
+                record["runner"] = None
                 self._write(record)
                 self._schedule(record["id"])
+
+    def _initialize_database(self) -> None:
+        engine = get_engine()
+        AiRagEvaluation.__table__.create(bind=engine, checkfirst=True)
+        AiRagEvaluationCase.__table__.create(bind=engine, checkfirst=True)
+        pending_ids = []
+        with session_scope() as session:
+            rows = list(
+                session.execute(
+                    select(AiRagEvaluation).where(
+                        AiRagEvaluation.status.in_(["queued", "running"])
+                    )
+                ).scalars()
+            )
+            for row in rows:
+                row.status = "queued"
+                row.error_msg = None
+                row.completed_at = None
+                row.updated_at = _now_dt()
+                for case in session.execute(
+                    select(AiRagEvaluationCase).where(
+                        AiRagEvaluationCase.evaluation_id == row.evaluation_id,
+                        AiRagEvaluationCase.status == "running",
+                    )
+                ).scalars():
+                    case.status = "pending"
+                    case.progress = 0
+                    case.error_msg = None
+                    case.updated_at = _now_dt()
+                pending_ids.append(row.evaluation_id)
+        for evaluation_id in pending_ids:
+            self._schedule(evaluation_id)
 
     def metadata(self) -> dict[str, Any]:
         return {
@@ -570,6 +768,195 @@ class RagEvaluationService:
                 for stage in STAGE_DEFINITIONS
             ],
         }
+
+    def _create_database_evaluation(
+        self,
+        *,
+        user_id: str,
+        name: str,
+        dataset_meta: dict[str, Any],
+        samples: list[dict[str, Any]],
+        threshold: float,
+        model_config: dict[str, Any],
+        rag_endpoint: str | None = None,
+        selected_metrics: list[str] | None = None,
+        concurrency: int = 1,
+        weights: dict[str, float] | None = None,
+    ) -> dict:
+        evaluation_id = uuid.uuid4().hex
+        models = build_model_snapshot(model_config)
+        now = _now_dt()
+        selected = sorted(selected_metrics or METRIC_DEFINITIONS)
+        with session_scope() as session:
+            task = AiRagEvaluation(
+                evaluation_id=evaluation_id,
+                user_id=user_id,
+                name=name,
+                status="queued",
+                progress=0,
+                threshold=threshold,
+                rag_endpoint=rag_endpoint,
+                selected_metrics=selected,
+                concurrency=max(1, min(int(concurrency or 1), 20)),
+                weights=weights or {},
+                dataset_snapshot=dataset_meta,
+                model_config=model_config,
+                models=models,
+                stages=build_stage_scores({}, threshold),
+                metric_definitions=METRIC_DEFINITIONS,
+                report_json=None,
+                overall_score=None,
+                error_msg=None,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(task)
+            for index, item in enumerate(samples, 1):
+                session.add(
+                    AiRagEvaluationCase(
+                        case_id=uuid.uuid4().hex,
+                        evaluation_id=evaluation_id,
+                        user_id=user_id,
+                        sample_index=index,
+                        sample_id=str(item["id"]),
+                        status="pending",
+                        progress=0,
+                        question=item["user_input"],
+                        reference=item.get("reference") or "",
+                        reference_contexts=item.get("reference_contexts") or [],
+                        response=item.get("response") or "",
+                        retrieved_contexts=item.get("retrieved_contexts") or [],
+                        metrics=None,
+                        result_json=None,
+                        error_msg=None,
+                        difficulty=item.get("difficulty") or "",
+                        category=item.get("category") or "",
+                        question_type=item.get("question_type") or "",
+                        source_mode=item.get("source_mode") or (
+                            "endpoint" if rag_endpoint else "pipeline"
+                        ),
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+        self._schedule(evaluation_id)
+        return self._list_item(self._database_record_public(evaluation_id))
+
+    def _database_case_to_public(self, case: AiRagEvaluationCase) -> dict[str, Any]:
+        result = case.result_json or {}
+        return {
+            "id": case.sample_id,
+            "caseId": case.case_id,
+            "index": case.sample_index,
+            "status": case.status,
+            "progress": case.progress,
+            "question": case.question,
+            "user_input": case.question,
+            "ground_truth": case.reference,
+            "reference": case.reference,
+            "reference_contexts": case.reference_contexts or [],
+            "rag_answer": case.response or result.get("response") or "",
+            "response": case.response or result.get("response") or "",
+            "retrieved_contexts": case.retrieved_contexts or result.get("retrieved_contexts") or [],
+            "metrics": case.metrics or result.get("metrics") or {},
+            "error": case.error_msg,
+            "difficulty": case.difficulty or None,
+            "category": case.category or None,
+            "question_type": case.question_type or None,
+            "source_mode": case.source_mode,
+            "startedAt": _dt_iso(case.started_at),
+            "completedAt": _dt_iso(case.completed_at),
+        }
+
+    def _database_public_from_rows(
+        self,
+        task: AiRagEvaluation,
+        cases: list[AiRagEvaluationCase],
+    ) -> dict[str, Any]:
+        case_items = [self._database_case_to_public(case) for case in cases]
+        total = int(task.dataset_snapshot.get("sampleCount") or len(case_items))
+        completed = sum(1 for case in cases if case.status == "completed")
+        failed = sum(1 for case in cases if case.status == "failed")
+        running = sum(1 for case in cases if case.status == "running")
+        progress = _progress_percentage(completed + failed, total)
+        report = task.report_json
+        if report:
+            report = json.loads(json.dumps(report, ensure_ascii=False))
+        else:
+            report = None
+        public = {
+            "id": task.evaluation_id,
+            "userId": task.user_id,
+            "name": task.name,
+            "status": task.status,
+            "progress": 100 if task.status == "completed" else progress,
+            "threshold": task.threshold,
+            "createdAt": _dt_iso(task.created_at),
+            "startedAt": _dt_iso(task.started_at),
+            "completedAt": _dt_iso(task.completed_at),
+            "resumedAt": _dt_iso(task.resumed_at),
+            "error": task.error_msg,
+            "modelConfig": task.model_config or {},
+            "models": task.models or {},
+            "ragEndpoint": task.rag_endpoint,
+            "selectedMetrics": _supported_metric_names(task.selected_metrics),
+            "concurrency": task.concurrency,
+            "weights": task.weights or {},
+            "dataset": task.dataset_snapshot or {},
+            "partialCases": [
+                self._database_case_to_report_case(case)
+                for case in cases
+                if case.status == "completed" and case.result_json
+            ],
+            "sampleCases": {
+                "items": case_items,
+                "total": len(case_items),
+                "completed": completed,
+                "failed": failed,
+                "running": running,
+                "pending": max(0, total - completed - failed - running),
+            },
+            "overallScore": task.overall_score,
+            "stages": task.stages or build_stage_scores({}, task.threshold),
+            "metricDefinitions": task.metric_definitions or METRIC_DEFINITIONS,
+            "report": report,
+        }
+        public.update(_record_sample_progress(public))
+        public["completedSamples"] = completed
+        public["failedSamples"] = failed
+        public["runningSamples"] = running
+        public["totalSamples"] = total
+        public["progress"] = 100 if task.status == "completed" else progress
+        return public
+
+    def _database_case_to_report_case(self, case: AiRagEvaluationCase) -> dict[str, Any]:
+        result = case.result_json or {}
+        if result:
+            return result
+        return {
+            "id": case.sample_id,
+            "user_input": case.question,
+            "response": case.response or "",
+            "retrieved_contexts": case.retrieved_contexts or [],
+            "reference": case.reference or "",
+            "metrics": case.metrics or {},
+        }
+
+    def _database_record_public(self, evaluation_id: str) -> dict:
+        with session_scope() as session:
+            task = session.execute(
+                select(AiRagEvaluation).where(AiRagEvaluation.evaluation_id == evaluation_id)
+            ).scalars().first()
+            if not task:
+                raise ValueError("测评记录不存在")
+            cases = list(
+                session.execute(
+                    select(AiRagEvaluationCase)
+                    .where(AiRagEvaluationCase.evaluation_id == evaluation_id)
+                    .order_by(AiRagEvaluationCase.sample_index.asc())
+                ).scalars()
+            )
+            return self._database_public_from_rows(task, cases)
 
     async def create(
         self,
@@ -607,6 +994,27 @@ class RagEvaluationService:
             model_key=model_key,
             model=model,
         )
+        if self._use_database:
+            db_samples = []
+            for sample in samples:
+                item = asdict(sample)
+                item["id"] = item.pop("sample_id")
+                db_samples.append(item)
+            dataset_meta = {
+                "name": dataset_name.strip() or "dataset.json",
+                "sampleCount": len(samples),
+                "referenceCount": references,
+                "referenceCoverage": references / len(samples),
+                "sizeBytes": encoded_size,
+            }
+            return self._create_database_evaluation(
+                user_id=user_id,
+                name=clean_name,
+                dataset_meta=dataset_meta,
+                samples=db_samples,
+                threshold=threshold,
+                model_config=model_config,
+            )
         record = {
             "id": evaluation_id,
             "userId": user_id,
@@ -646,7 +1054,7 @@ class RagEvaluationService:
         dataset: dict,
         rag_endpoint: str,
         metrics: list[str],
-        concurrency: int = 5,
+        concurrency: int = 3,
         weights: dict[str, float] | None = None,
         threshold: float = 0.7,
         model_url: str | None = None,
@@ -656,7 +1064,7 @@ class RagEvaluationService:
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("测评名称不能为空")
-        clean_endpoint = (rag_endpoint or DEFAULT_RAG_EVALUATION_ENDPOINT).strip()
+        clean_endpoint = (rag_endpoint or default_rag_evaluation_endpoint()).strip()
         if not clean_endpoint.startswith(("http://", "https://")):
             raise ValueError("RAG 系统端点必须是合法的 http(s) URL")
         if concurrency < 1 or concurrency > 20:
@@ -686,6 +1094,27 @@ class RagEvaluationService:
             model_key=model_key,
             model=model,
         )
+        if self._use_database:
+            dataset_meta = {
+                "id": dataset["id"],
+                "name": dataset["name"],
+                "sampleCount": len(samples),
+                "referenceCount": len(samples),
+                "referenceCoverage": 1.0,
+                "sizeBytes": encoded_size,
+            }
+            return self._create_database_evaluation(
+                user_id=user_id,
+                name=clean_name,
+                dataset_meta=dataset_meta,
+                samples=samples,
+                threshold=threshold,
+                model_config=model_config,
+                rag_endpoint=clean_endpoint,
+                selected_metrics=sorted(selected_metrics),
+                concurrency=concurrency,
+                weights=weights,
+            )
         record = {
             "id": evaluation_id,
             "userId": user_id,
@@ -723,11 +1152,32 @@ class RagEvaluationService:
         return self._list_item(record)
 
     def list(self, *, user_id: str) -> list[dict]:
+        if self._use_database:
+            with session_scope() as session:
+                rows = list(
+                    session.execute(
+                        select(AiRagEvaluation)
+                        .where(AiRagEvaluation.user_id == user_id)
+                        .order_by(AiRagEvaluation.created_at.desc())
+                    ).scalars()
+                )
+                items = []
+                for row in rows:
+                    cases = list(
+                        session.execute(
+                            select(AiRagEvaluationCase)
+                            .where(AiRagEvaluationCase.evaluation_id == row.evaluation_id)
+                            .order_by(AiRagEvaluationCase.sample_index.asc())
+                        ).scalars()
+                    )
+                    items.append(self._list_item(self._database_public_from_rows(row, cases)))
+                return items
         records = []
         self.root.mkdir(parents=True, exist_ok=True)
         for path in self.root.glob("*.json"):
             record = self._read_path(path)
             if record and record.get("userId") == user_id:
+                record = self._recover_stale_runner(record)
                 records.append(self._list_item(record))
         records.sort(key=lambda item: item.get("createdAt") or "", reverse=True)
         return records
@@ -735,9 +1185,28 @@ class RagEvaluationService:
     def get(self, evaluation_id: str, *, user_id: str) -> dict | None:
         if not _safe_id(evaluation_id):
             return None
+        if self._use_database:
+            with session_scope() as session:
+                task = session.execute(
+                    select(AiRagEvaluation).where(
+                        AiRagEvaluation.evaluation_id == evaluation_id,
+                        AiRagEvaluation.user_id == user_id,
+                    )
+                ).scalars().first()
+                if not task:
+                    return None
+                cases = list(
+                    session.execute(
+                        select(AiRagEvaluationCase)
+                        .where(AiRagEvaluationCase.evaluation_id == evaluation_id)
+                        .order_by(AiRagEvaluationCase.sample_index.asc())
+                    ).scalars()
+                )
+                return self._database_public_from_rows(task, cases)
         record = self._read_path(self.root / f"{evaluation_id}.json")
         if not record or record.get("userId") != user_id:
             return None
+        record = self._recover_stale_runner(record)
         return self._public_record(record)
 
     def progress(self, evaluation_id: str, *, user_id: str) -> dict | None:
@@ -753,7 +1222,7 @@ class RagEvaluationService:
             "status": record.get("status"),
             "done": done,
             "total": total,
-            "percentage": record.get("progress", 0),
+            "percentage": _progress_percentage(done, total),
             "message": record.get("error") or "evaluating",
         }
 
@@ -766,6 +1235,17 @@ class RagEvaluationService:
             self._delete_cancellations.add(evaluation_id)
             self._cancel_requested.add(evaluation_id)
             task.cancel()
+        if self._use_database:
+            with session_scope() as session:
+                session.query(AiRagEvaluationCase).filter(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.user_id == user_id,
+                ).delete(synchronize_session=False)
+                deleted = session.query(AiRagEvaluation).filter(
+                    AiRagEvaluation.evaluation_id == evaluation_id,
+                    AiRagEvaluation.user_id == user_id,
+                ).delete(synchronize_session=False)
+                return bool(deleted)
         with self._lock:
             try:
                 (self.root / f"{evaluation_id}.json").unlink()
@@ -785,6 +1265,51 @@ class RagEvaluationService:
         if not _safe_id(evaluation_id):
             return None
         path = self.root / f"{evaluation_id}.json"
+        if self._use_database:
+            record = self.get(evaluation_id, user_id=user_id)
+            if not record:
+                return None
+            if record.get("status") in {"queued", "running"}:
+                raise ValueError("测评任务正在执行中")
+            if record.get("status") == "completed":
+                raise ValueError("测评任务已完成，无需继续执行")
+            model_config = build_runtime_model_config(
+                model_url=model_url,
+                model_key=model_key,
+                model=model,
+            )
+            with session_scope() as session:
+                task = session.execute(
+                    select(AiRagEvaluation).where(
+                        AiRagEvaluation.evaluation_id == evaluation_id,
+                        AiRagEvaluation.user_id == user_id,
+                    )
+                ).scalars().first()
+                if not task:
+                    return None
+                for case in session.execute(
+                    select(AiRagEvaluationCase).where(
+                        AiRagEvaluationCase.evaluation_id == evaluation_id,
+                        AiRagEvaluationCase.status.in_(["running", "failed"]),
+                    )
+                ).scalars():
+                    case.status = "pending"
+                    case.progress = 0
+                    case.error_msg = None
+                    case.updated_at = _now_dt()
+                task.status = "queued"
+                task.progress = record.get("progress") or 0
+                task.error_msg = None
+                task.completed_at = None
+                task.resumed_at = _now_dt()
+                task.model_config = model_config
+                task.models = build_model_snapshot(model_config)
+                task.overall_score = None
+                task.report_json = None
+                task.stages = build_stage_scores({}, float(task.threshold or 0.7))
+                task.updated_at = _now_dt()
+            self._schedule(evaluation_id)
+            return self._list_item(self._database_record_public(evaluation_id))
         record = self._read_path(path)
         if not record or record.get("userId") != user_id:
             return None
@@ -801,7 +1326,7 @@ class RagEvaluationService:
         total = int(record.get("dataset", {}).get("sampleCount") or 0)
         done = len(record.get("partialCases") or [])
         record["status"] = "queued"
-        record["progress"] = round(done / total * 95) if total else 0
+        record["progress"] = _progress_percentage(done, total)
         record["error"] = None
         record["completedAt"] = None
         record["resumedAt"] = _utc_now()
@@ -864,10 +1389,107 @@ class RagEvaluationService:
         if evaluation_id in self._cancel_requested:
             raise asyncio.CancelledError
 
+    @contextmanager
+    def _record_lock(self, evaluation_id: str):
+        self.root.mkdir(parents=True, exist_ok=True)
+        lock_path = self.root / f"{evaluation_id}.lock"
+        with self._lock:
+            with lock_path.open("a+", encoding="utf-8") as handle:
+                if fcntl is not None:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    if fcntl is not None:
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+    def _claim_execution(self, evaluation_id: str, runner_id: str) -> dict | None:
+        with self._record_lock(evaluation_id):
+            record = self._read_path(self.root / f"{evaluation_id}.json")
+            if not record:
+                return None
+            runner = record.get("runner")
+            if (
+                record.get("status") == "running"
+                and isinstance(runner, dict)
+                and runner.get("id") != runner_id
+                and _runner_lease_active(runner)
+            ):
+                logger.warning(
+                    "RAG 测评 %s 已由 runner=%s 执行，本次调度跳过",
+                    evaluation_id,
+                    runner.get("id"),
+                )
+                return None
+            if record.get("status") == "completed":
+                return None
+
+            record["status"] = "running"
+            record["startedAt"] = record.get("startedAt") or _utc_now()
+            record["resumedAt"] = _utc_now() if record.get("partialCases") else None
+            progress = _record_sample_progress(record)
+            record["progress"] = progress["progress"]
+            record["error"] = None
+            record["runner"] = _runner_lease(runner_id)
+            self._write(record)
+            return record
+
+    def _assert_runner(self, record: dict, runner_id: str) -> dict:
+        runner = record.get("runner") or {}
+        if runner.get("id") != runner_id:
+            raise asyncio.CancelledError
+        return record
+
+    def _recover_stale_runner(self, record: dict) -> dict:
+        if record.get("status") != "running" or _runner_lease_active(record.get("runner")):
+            return record
+        evaluation_id = record["id"]
+        with self._record_lock(evaluation_id):
+            latest = self._read_path(self.root / f"{evaluation_id}.json") or record
+            if latest.get("status") != "running" or _runner_lease_active(latest.get("runner")):
+                return latest
+            latest["status"] = "queued"
+            latest["error"] = "上一次测评执行器已失效，已自动排队继续执行"
+            latest["completedAt"] = None
+            latest["runner"] = None
+            latest["progress"] = _record_sample_progress(latest)["progress"]
+            self._write(latest)
+        self._schedule(evaluation_id)
+        return latest
+
+    def _persist_partial_cases(
+        self,
+        *,
+        evaluation_id: str,
+        runner_id: str,
+        record: dict,
+        cases_by_id: dict[str, dict],
+        sample_ids: list[str],
+    ) -> tuple[dict, dict[str, dict]]:
+        with self._record_lock(evaluation_id):
+            latest = self._read_path(self.root / f"{evaluation_id}.json") or record
+            self._assert_runner(latest, runner_id)
+            merged_cases = {
+                str(case.get("id")): case
+                for case in latest.get("partialCases", [])
+                if case.get("id") is not None
+            }
+            merged_cases.update(cases_by_id)
+            ordered_cases = [
+                merged_cases[sample_id]
+                for sample_id in sample_ids
+                if sample_id in merged_cases
+            ]
+            latest["partialCases"] = ordered_cases
+            latest["progress"] = _progress_percentage(len(ordered_cases), len(sample_ids))
+            latest["runner"] = _runner_lease(runner_id)
+            self._write(latest)
+            return latest, merged_cases
+
     def _sample_worker_count(self, record: dict, total: int) -> int:
         if total <= 0:
             return 1
-        concurrency = int(record.get("concurrency") or 5)
+        concurrency = int(record.get("concurrency") or 3)
         return max(1, min(concurrency, total, 20))
 
     def _runtime_record(self, record: dict) -> dict[str, Any]:
@@ -875,7 +1497,7 @@ class RagEvaluationService:
             "id": record["id"],
             "threshold": record["threshold"],
             "ragEndpoint": record.get("ragEndpoint"),
-            "selectedMetrics": record.get("selectedMetrics"),
+            "selectedMetrics": _supported_metric_names(record.get("selectedMetrics")),
             "modelConfig": record.get("modelConfig") or {},
             "models": {
                 "judge": {
@@ -941,6 +1563,7 @@ class RagEvaluationService:
             completed,
             metrics,
             runtime_record["threshold"],
+            selected_metrics=set(runtime_record.get("selectedMetrics") or []),
             runtime_log_context={
                 "evaluation_id": evaluation_id,
                 "judge_model": runtime_record.get("models", {}).get("judge", {}).get("model"),
@@ -1039,6 +1662,7 @@ class RagEvaluationService:
             has_api_key = bool(model_config.get("apiKey"))
             model_config["apiKey"] = ""
             model_config["apiKeyConfigured"] = has_api_key
+        public.update(_record_sample_progress(record))
         return public
 
     async def shutdown(self) -> None:
@@ -1051,18 +1675,365 @@ class RagEvaluationService:
         self._tasks.clear()
         self._executor.shutdown(wait=False, cancel_futures=True)
 
+    def _claim_next_database_case(self, evaluation_id: str) -> dict[str, Any] | None:
+        now = _now_dt()
+        with session_scope() as session:
+            task = session.execute(
+                select(AiRagEvaluation)
+                .where(AiRagEvaluation.evaluation_id == evaluation_id)
+                .with_for_update()
+            ).scalars().first()
+            if not task or task.status == "completed":
+                return None
+            task.status = "running"
+            task.started_at = task.started_at or now
+            task.error_msg = None
+            task.updated_at = now
+            case = session.execute(
+                select(AiRagEvaluationCase)
+                .where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.status == "pending",
+                )
+                .order_by(AiRagEvaluationCase.sample_index.asc())
+                .with_for_update(skip_locked=True)
+                .limit(1)
+            ).scalars().first()
+            if not case:
+                return None
+            case.status = "running"
+            case.progress = 5
+            case.started_at = now
+            case.error_msg = None
+            case.updated_at = now
+            return {
+                "task": {
+                    "id": task.evaluation_id,
+                    "threshold": task.threshold,
+                    "ragEndpoint": task.rag_endpoint,
+                    "selectedMetrics": _supported_metric_names(task.selected_metrics),
+                    "modelConfig": task.model_config or {},
+                    "models": task.models or {},
+                    "weights": task.weights or {},
+                    "datasetName": (task.dataset_snapshot or {}).get("name") or "dataset.json",
+                },
+                "case": {
+                    "caseId": case.case_id,
+                    "sampleId": case.sample_id,
+                    "index": case.sample_index,
+                    "question": case.question,
+                    "reference": case.reference or "",
+                    "referenceContexts": case.reference_contexts or [],
+                    "response": case.response or "",
+                    "retrievedContexts": case.retrieved_contexts or [],
+                    "difficulty": case.difficulty or "",
+                    "category": case.category or "",
+                    "questionType": case.question_type or "",
+                    "sourceMode": case.source_mode or "pipeline",
+                },
+            }
+
+    def _database_worker_count(self, evaluation_id: str) -> int:
+        with session_scope() as session:
+            task = session.execute(
+                select(AiRagEvaluation).where(AiRagEvaluation.evaluation_id == evaluation_id)
+            ).scalars().first()
+            if not task:
+                return 1
+            total = session.execute(
+                select(func.count()).select_from(AiRagEvaluationCase).where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.status == "pending",
+                )
+            ).scalar() or 0
+            concurrency = int(task.concurrency or 1)
+            return max(1, min(concurrency, int(total) or 1, 20))
+
+    def _write_database_case_success(
+        self,
+        evaluation_id: str,
+        case_id: str,
+        sample: RagEvaluationSample,
+        result: dict[str, Any],
+    ) -> None:
+        with session_scope() as session:
+            case = session.execute(
+                select(AiRagEvaluationCase).where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.case_id == case_id,
+                )
+            ).scalars().first()
+            if not case:
+                return
+            case.status = "completed"
+            case.progress = 100
+            case.response = result.get("response") or sample.response
+            case.retrieved_contexts = result.get("retrieved_contexts") or sample.retrieved_contexts
+            case.metrics = result.get("metrics") or {}
+            case.result_json = result
+            case.error_msg = None
+            case.completed_at = _now_dt()
+            case.updated_at = _now_dt()
+
+    def _write_database_case_failure(
+        self,
+        evaluation_id: str,
+        case_id: str,
+        exc: Exception,
+    ) -> None:
+        with session_scope() as session:
+            case = session.execute(
+                select(AiRagEvaluationCase).where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.case_id == case_id,
+                )
+            ).scalars().first()
+            if not case:
+                return
+            case.status = "failed"
+            case.progress = 100
+            case.error_msg = f"{type(exc).__name__}: {exc}"
+            case.completed_at = _now_dt()
+            case.updated_at = _now_dt()
+
+    def _refresh_database_progress(self, evaluation_id: str) -> None:
+        with session_scope() as session:
+            task = session.execute(
+                select(AiRagEvaluation).where(AiRagEvaluation.evaluation_id == evaluation_id)
+            ).scalars().first()
+            if not task:
+                return
+            total = session.execute(
+                select(func.count()).select_from(AiRagEvaluationCase).where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id
+                )
+            ).scalar() or 0
+            done = session.execute(
+                select(func.count()).select_from(AiRagEvaluationCase).where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.status.in_(["completed", "failed"]),
+                )
+            ).scalar() or 0
+            failed = session.execute(
+                select(func.count()).select_from(AiRagEvaluationCase).where(
+                    AiRagEvaluationCase.evaluation_id == evaluation_id,
+                    AiRagEvaluationCase.status == "failed",
+                )
+            ).scalar() or 0
+            task.progress = _progress_percentage(done, total)
+            task.status = "running" if done < total else task.status
+            task.error_msg = f"{failed} 条样本执行失败" if failed else None
+            task.updated_at = _now_dt()
+
+    async def _execute_database_case(self, payload: dict[str, Any]) -> None:
+        task = payload["task"]
+        case_payload = payload["case"]
+        evaluation_id = task["id"]
+        case_id = case_payload["caseId"]
+        sample = RagEvaluationSample(
+            sample_id=str(case_payload["sampleId"]),
+            user_input=case_payload["question"],
+            response=case_payload["response"],
+            retrieved_contexts=case_payload["retrievedContexts"],
+            reference=case_payload["reference"],
+            reference_contexts=case_payload["referenceContexts"],
+            difficulty=case_payload["difficulty"],
+            category=case_payload["category"],
+            question_type=case_payload["questionType"],
+            source_mode=case_payload["sourceMode"],
+        )
+        try:
+            if task.get("ragEndpoint"):
+                import httpx
+
+                logger.info(
+                    "RAG 测评RAG请求 evaluation=%s sample=%s 参数=%s",
+                    evaluation_id,
+                    sample.sample_id,
+                    {
+                        "endpoint": _url_path(task["ragEndpoint"]),
+                        "question": _log_text(sample.user_input),
+                    },
+                )
+                timeout = get_settings().external_operation_timeout_seconds
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    answer, contexts = await self._call_rag_endpoint(
+                        client,
+                        task["ragEndpoint"],
+                        sample.user_input,
+                    )
+                sample.response = answer
+                sample.retrieved_contexts = contexts
+                sample.source_mode = "endpoint"
+                selected_metrics = set(_supported_metric_names(task.get("selectedMetrics")))
+            else:
+                sample = await complete_sample(
+                    sample,
+                    _runner_model_config(task),
+                    log_context={"evaluation_id": evaluation_id},
+                )
+                selected_metrics = set(_supported_metric_names(task.get("selectedMetrics")))
+            metrics = self._metric_suite_for_worker(task)
+            result = await evaluate_sample(
+                sample,
+                metrics,
+                task["threshold"],
+                selected_metrics=selected_metrics,
+                runtime_log_context={
+                    "evaluation_id": evaluation_id,
+                    "judge_model": task.get("models", {}).get("judge", {}).get("model"),
+                },
+            )
+            result["difficulty"] = sample.difficulty or None
+            result["category"] = sample.category or None
+            result["question_type"] = sample.question_type or None
+            result["reference_contexts"] = sample.reference_contexts
+            self._write_database_case_success(evaluation_id, case_id, sample, result)
+        except Exception as exc:
+            logger.exception(
+                "RAG 测评样本执行失败 evaluation=%s sample=%s",
+                evaluation_id,
+                sample.sample_id,
+            )
+            self._write_database_case_failure(evaluation_id, case_id, exc)
+
+    def _finish_database_evaluation(self, evaluation_id: str) -> None:
+        with session_scope() as session:
+            task = session.execute(
+                select(AiRagEvaluation)
+                .where(AiRagEvaluation.evaluation_id == evaluation_id)
+                .with_for_update()
+            ).scalars().first()
+            if not task:
+                return
+            cases = list(
+                session.execute(
+                    select(AiRagEvaluationCase)
+                    .where(AiRagEvaluationCase.evaluation_id == evaluation_id)
+                    .order_by(AiRagEvaluationCase.sample_index.asc())
+                ).scalars()
+            )
+            if any(case.status in {"pending", "running"} for case in cases):
+                return
+            completed_cases = [
+                self._database_case_to_report_case(case)
+                for case in cases
+                if case.status == "completed" and case.result_json
+            ]
+            failed_count = sum(1 for case in cases if case.status == "failed")
+            if not completed_cases:
+                task.status = "failed"
+                task.progress = 100
+                task.error_msg = "所有样本均执行失败，请检查裁判模型、RAG 端点和数据集"
+                task.completed_at = _now_dt()
+                task.updated_at = _now_dt()
+                return
+            report = build_report(
+                cases=completed_cases,
+                dataset_path=(task.dataset_snapshot or {}).get("name") or "dataset.json",
+                threshold=task.threshold,
+                judge_model=(task.models or {}).get("judge", {}).get("model"),
+                ragas_version=(task.models or {}).get("framework", {}).get("version"),
+                expected_metrics=_supported_metric_names(task.selected_metrics),
+                total_cases=len(cases),
+            )
+            summary = report["summary"]
+            scores = [
+                item["average"]
+                for metric, item in summary.items()
+                if item.get("average") is not None
+                and metric in set(_supported_metric_names(task.selected_metrics))
+            ]
+            if not scores:
+                task.status = "failed"
+                task.progress = 100
+                task.error_msg = "所有 Ragas 指标均执行失败，请检查裁判模型、RAG 端点和数据集"
+                task.completed_at = _now_dt()
+                task.updated_at = _now_dt()
+                return
+            task.report_json = report
+            task.stages = build_stage_scores(summary, task.threshold)
+            task.overall_score = self._weighted_overall(
+                summary,
+                task.weights or {},
+                selected_metrics=_supported_metric_names(task.selected_metrics),
+            )
+            task.status = "completed"
+            task.progress = 100
+            task.error_msg = _evaluation_warning_message(
+                failed_count=failed_count,
+                summary=summary,
+                selected_metrics=_supported_metric_names(task.selected_metrics),
+            )
+            task.completed_at = _now_dt()
+            task.updated_at = _now_dt()
+
+    async def _execute_database(self, evaluation_id: str) -> None:
+        try:
+            worker_count = self._database_worker_count(evaluation_id)
+            logger.info(
+                "RAG 测评数据库样本并发启动 evaluation=%s workers=%d",
+                evaluation_id,
+                worker_count,
+            )
+
+            async def run_worker() -> None:
+                while True:
+                    self._ensure_not_cancelled(evaluation_id)
+                    payload = self._claim_next_database_case(evaluation_id)
+                    if payload is None:
+                        break
+                    await self._execute_database_case(payload)
+                    self._refresh_database_progress(evaluation_id)
+
+            await asyncio.gather(*(run_worker() for _ in range(worker_count)))
+            self._finish_database_evaluation(evaluation_id)
+        except asyncio.CancelledError:
+            with session_scope() as session:
+                task = session.execute(
+                    select(AiRagEvaluation).where(
+                        AiRagEvaluation.evaluation_id == evaluation_id
+                    )
+                ).scalars().first()
+                if task:
+                    task.status = "queued"
+                    task.error_msg = "服务关闭暂停了本次测评，重启后将从断点继续"
+                    task.completed_at = None
+                    task.updated_at = _now_dt()
+                for case in session.execute(
+                    select(AiRagEvaluationCase).where(
+                        AiRagEvaluationCase.evaluation_id == evaluation_id,
+                        AiRagEvaluationCase.status == "running",
+                    )
+                ).scalars():
+                    case.status = "pending"
+                    case.progress = 0
+                    case.updated_at = _now_dt()
+            raise
+        except Exception as exc:
+            logger.exception("RAG 测评 %s 数据库执行失败", evaluation_id)
+            with session_scope() as session:
+                task = session.execute(
+                    select(AiRagEvaluation).where(
+                        AiRagEvaluation.evaluation_id == evaluation_id
+                    )
+                ).scalars().first()
+                if task:
+                    task.status = "failed"
+                    task.error_msg = f"{type(exc).__name__}: {exc}"
+                    task.completed_at = _now_dt()
+                    task.updated_at = _now_dt()
+
     async def _execute(self, evaluation_id: str) -> None:
-        record = self._read_path(self.root / f"{evaluation_id}.json")
+        if self._use_database:
+            await self._execute_database(evaluation_id)
+            return
+        runner_id = uuid.uuid4().hex
+        record = self._claim_execution(evaluation_id, runner_id)
         if not record:
             return
         try:
             self._ensure_not_cancelled(evaluation_id)
-            record["status"] = "running"
-            record["startedAt"] = record.get("startedAt") or _utc_now()
-            record["resumedAt"] = _utc_now() if record.get("partialCases") else None
-            record["progress"] = max(int(record.get("progress") or 0), 2)
-            record["error"] = None
-            self._write(record)
             logger.info(
                 "RAG 测评开始 evaluation=%s name=%s mode=%s 参数=%s",
                 evaluation_id,
@@ -1071,7 +2042,7 @@ class RagEvaluationService:
                 {
                     "sample_count": record.get("dataset", {}).get("sampleCount"),
                     "completed_count": len(record.get("partialCases") or []),
-                    "selected_metrics": record.get("selectedMetrics") or list(METRIC_DEFINITIONS),
+                    "selected_metrics": _supported_metric_names(record.get("selectedMetrics")),
                     "judge_model": record.get("models", {}).get("judge", {}).get("model"),
                     "concurrency": record.get("concurrency"),
                     "threshold": record.get("threshold"),
@@ -1080,7 +2051,7 @@ class RagEvaluationService:
             )
 
             if record.get("ragEndpoint"):
-                await self._execute_endpoint(record)
+                await self._execute_endpoint(record, runner_id)
                 return
 
             samples = parse_ragas_dataset({"samples": record["dataset"]["samples"]})
@@ -1090,6 +2061,7 @@ class RagEvaluationService:
                 if case.get("id") is not None
             }
             total = len(samples)
+            sample_ids = [sample.sample_id for sample in samples]
             runtime_record = self._runtime_record(record)
             worker_count = self._sample_worker_count(record, total)
             logger.info(
@@ -1127,15 +2099,14 @@ class RagEvaluationService:
                     self._ensure_not_cancelled(evaluation_id)
                     sample_id, case = future.result()
                     cases_by_id[sample_id] = case
-                    ordered_cases = [
-                        cases_by_id[item.sample_id]
-                        for item in samples
-                        if item.sample_id in cases_by_id
-                    ]
-                    record["partialCases"] = ordered_cases
-                    record["progress"] = round(len(ordered_cases) / len(samples) * 95)
                     self._ensure_not_cancelled(evaluation_id)
-                    self._write(record)
+                    record, cases_by_id = self._persist_partial_cases(
+                        evaluation_id=evaluation_id,
+                        runner_id=runner_id,
+                        record=record,
+                        cases_by_id=cases_by_id,
+                        sample_ids=sample_ids,
+                    )
             finally:
                 executor.shutdown(
                     wait=evaluation_id not in self._cancel_requested,
@@ -1148,33 +2119,42 @@ class RagEvaluationService:
                 for sample in samples
                 if sample.sample_id in cases_by_id
             ]
-            self._complete_record(record, cases)
+            self._complete_record(record, cases, runner_id=runner_id)
         except asyncio.CancelledError:
             if evaluation_id in self._delete_cancellations:
                 self._delete_cancellations.discard(evaluation_id)
                 raise
-            record["status"] = "queued"
-            record["error"] = "服务关闭暂停了本次测评，重启后将从断点继续"
-            record["completedAt"] = None
-            self._write(record)
+            with self._record_lock(evaluation_id):
+                latest = self._read_path(self.root / f"{evaluation_id}.json") or record
+                if (latest.get("runner") or {}).get("id") == runner_id:
+                    latest["status"] = "queued"
+                    latest["error"] = "服务关闭暂停了本次测评，重启后将从断点继续"
+                    latest["completedAt"] = None
+                    latest["runner"] = None
+                    self._write(latest)
             raise
         except Exception as exc:
             logger.exception("RAG 测评 %s 执行失败", evaluation_id)
-            record["status"] = "failed"
-            record["error"] = f"{type(exc).__name__}: {exc}"
-            record["completedAt"] = _utc_now()
-            self._write(record)
+            with self._record_lock(evaluation_id):
+                latest = self._read_path(self.root / f"{evaluation_id}.json") or record
+                if (latest.get("runner") or {}).get("id") == runner_id:
+                    latest["status"] = "failed"
+                    latest["error"] = f"{type(exc).__name__}: {exc}"
+                    latest["completedAt"] = _utc_now()
+                    latest["runner"] = None
+                    self._write(latest)
 
-    async def _execute_endpoint(self, record: dict) -> None:
+    async def _execute_endpoint(self, record: dict, runner_id: str) -> None:
         evaluation_id = record["id"]
         samples = parse_ragas_dataset({"samples": record["dataset"]["samples"]})
-        selected_metrics = set(record.get("selectedMetrics") or METRIC_DEFINITIONS)
+        selected_metrics = set(_supported_metric_names(record.get("selectedMetrics")))
         cases_by_id = {
             str(case.get("id")): case
             for case in record.get("partialCases", [])
             if case.get("id") is not None
         }
         total = len(samples)
+        sample_ids = [sample.sample_id for sample in samples]
         runtime_record = self._runtime_record(record)
         worker_count = self._sample_worker_count(record, total)
         logger.info(
@@ -1213,15 +2193,14 @@ class RagEvaluationService:
                 self._ensure_not_cancelled(evaluation_id)
                 sample_id, case = future.result()
                 cases_by_id[sample_id] = case
-                ordered_cases = [
-                    cases_by_id[sample.sample_id]
-                    for sample in samples
-                    if sample.sample_id in cases_by_id
-                ]
-                record["partialCases"] = ordered_cases
-                record["progress"] = round(len(ordered_cases) / total * 95)
                 self._ensure_not_cancelled(evaluation_id)
-                self._write(record)
+                record, cases_by_id = self._persist_partial_cases(
+                    evaluation_id=evaluation_id,
+                    runner_id=runner_id,
+                    record=record,
+                    cases_by_id=cases_by_id,
+                    sample_ids=sample_ids,
+                )
         finally:
             executor.shutdown(
                 wait=evaluation_id not in self._cancel_requested,
@@ -1234,7 +2213,7 @@ class RagEvaluationService:
             for sample in samples
             if sample.sample_id in cases_by_id
         ]
-        self._complete_record(record, cases)
+        self._complete_record(record, cases, runner_id=runner_id)
 
     async def _call_rag_endpoint(
         self,
@@ -1286,20 +2265,33 @@ class RagEvaluationService:
             raise ValueError("RAG endpoint 响应缺少 contexts/retrieved_contexts 字段")
         return answer, contexts
 
-    def _complete_record(self, record: dict, cases: list[dict]) -> None:
+    def _complete_record(
+        self,
+        record: dict,
+        cases: list[dict],
+        *,
+        runner_id: str | None = None,
+    ) -> None:
+        if runner_id is not None:
+            with self._record_lock(record["id"]):
+                latest = self._read_path(self.root / f"{record['id']}.json") or record
+                self._assert_runner(latest, runner_id)
+                record = latest
         report = build_report(
             cases=cases,
             dataset_path=record["dataset"]["name"],
             threshold=record["threshold"],
             judge_model=record["models"]["judge"]["model"],
             ragas_version=record["models"]["framework"]["version"],
+            expected_metrics=_supported_metric_names(record.get("selectedMetrics")),
+            total_cases=record.get("dataset", {}).get("sampleCount") or len(cases),
         )
         summary = report["summary"]
         scores = [
             item["average"]
             for metric, item in summary.items()
             if item.get("average") is not None
-            and metric in set(record.get("selectedMetrics") or summary)
+            and metric in set(_supported_metric_names(record.get("selectedMetrics")))
         ]
         if not scores:
             message = (
@@ -1310,20 +2302,39 @@ class RagEvaluationService:
         record["report"] = report
         record["partialCases"] = cases
         record["stages"] = build_stage_scores(summary, record["threshold"])
-        record["overallScore"] = self._weighted_overall(summary, record.get("weights") or {})
+        record["overallScore"] = self._weighted_overall(
+            summary,
+            record.get("weights") or {},
+            selected_metrics=_supported_metric_names(record.get("selectedMetrics")),
+        )
         record["status"] = "completed"
         record["progress"] = 100
+        record["error"] = _evaluation_warning_message(
+            failed_count=max(
+                int(record.get("dataset", {}).get("sampleCount") or len(cases)) - len(cases),
+                0,
+            ),
+            summary=summary,
+            selected_metrics=_supported_metric_names(record.get("selectedMetrics")),
+        )
         record["completedAt"] = _utc_now()
+        record["runner"] = None
         self._write(record)
 
     def _weighted_overall(
         self,
         summary: dict[str, dict],
         weights: dict[str, float],
+        selected_metrics: list[str] | tuple[str, ...] | set[str] | None = None,
     ) -> float | None:
         weighted_sum = 0.0
         weight_sum = 0.0
+        selected = set(_supported_metric_names(selected_metrics))
         for metric, item in summary.items():
+            if metric not in selected:
+                continue
+            if not item.get("full_coverage", False):
+                return None
             score = item.get("average")
             if score is None:
                 continue
@@ -1452,20 +2463,20 @@ class RagEvaluationService:
         return path
 
     def _list_item(self, record: dict) -> dict:
-        return {
+        return ({
             key: record.get(key)
             for key in (
                 "id", "name", "status", "progress", "threshold", "createdAt",
                 "startedAt", "completedAt", "error", "models", "overallScore", "stages",
             )
-        } | {
+        } | _record_sample_progress(record) | {
             "dataset": {
                 key: record["dataset"].get(key)
                 for key in (
                     "name", "sampleCount", "referenceCount", "referenceCoverage", "sizeBytes",
                 )
             }
-        }
+        })
 
     def _read_path(self, path: Path) -> dict | None:
         try:

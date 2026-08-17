@@ -54,13 +54,20 @@ createApp({
             'context_recall',
             'answer_correctness'
         ];
-        const fixedEvaluationEndpoint = 'http://0.0.0.0:8081/api/v1/rag/chat';
+        const evaluationPublicMetricLabels = {
+            context_precision: '上下文精确率',
+            answer_correctness: '答案正确性'
+        };
+        const fixedEvaluationEndpoint = computed(() => {
+            const baseUrl = (backendUrl.value || '').replace(/\/$/, '');
+            return `${baseUrl}/api/v1/rag/chat`;
+        });
         const evaluationCreateForm = ref({
             name: '',
             datasetId: '',
-            ragEndpoint: fixedEvaluationEndpoint,
-            metrics: [...defaultEvaluationMetrics],
-            concurrency: 5,
+            ragEndpoint: fixedEvaluationEndpoint.value,
+            metrics: [],
+            concurrency: 3,
             threshold: 0.7,
             modelUrl: '',
             modelKey: '',
@@ -802,7 +809,7 @@ createApp({
             const definitions = evaluationMetadata.value?.metrics || {};
             return defaultEvaluationMetrics.map(name => ({
                 name,
-                label: definitions[name]?.label || name.replace(/_/g, ' '),
+                label: definitions[name]?.label || evaluationPublicMetricLabels[name] || name.replace(/_/g, ' '),
                 description: definitions[name]?.description || ''
             }));
         });
@@ -818,6 +825,16 @@ createApp({
                     description: '自定义测评指标。',
                     scoreMeaning: '请结合该指标的定义与输入数据解读分数。'
                 }
+            }));
+        });
+        const evaluationCaseRows = computed(() => {
+            const sampleCases = selectedEvaluation.value?.sampleCases?.items;
+            if (Array.isArray(sampleCases) && sampleCases.length) return sampleCases;
+            return safeArray(selectedEvaluation.value?.report?.cases).map((item, index) => ({
+                ...item,
+                index: index + 1,
+                status: 'completed',
+                progress: 100
             }));
         });
         const effectiveEvaluationModel = computed(() => {
@@ -837,22 +854,9 @@ createApp({
             };
         });
 
-        const hasActiveEvaluation = () => (
-            safeEvaluationRuns.value.some(run => ['queued', 'pending', 'running'].includes(run.status))
-            || ['queued', 'pending', 'running'].includes(selectedEvaluation.value?.status)
-        );
-
         const scheduleEvaluationPoll = () => {
             if (evaluationPollTimer) clearTimeout(evaluationPollTimer);
             evaluationPollTimer = null;
-            if (workspaceMode.value !== 'evaluations' || !hasActiveEvaluation()) return;
-            evaluationPollTimer = setTimeout(async () => {
-                await loadEvaluationRuns(false);
-                if (selectedEvaluation.value) {
-                    await loadEvaluationDetail(selectedEvaluation.value.id, false);
-                }
-                scheduleEvaluationPoll();
-            }, 3000);
         };
 
         const loadEvaluationMetadata = async () => {
@@ -938,9 +942,9 @@ createApp({
             evaluationCreateForm.value = {
                 name: '',
                 datasetId: safeGoldenDatasets.value[0]?.id || '',
-                ragEndpoint: fixedEvaluationEndpoint,
-                metrics: [...defaultEvaluationMetrics],
-                concurrency: 5,
+                ragEndpoint: fixedEvaluationEndpoint.value,
+                metrics: [],
+                concurrency: 3,
                 threshold: 0.7,
                 modelUrl: '',
                 modelKey: '',
@@ -972,9 +976,9 @@ createApp({
             evaluationCreateForm.value = {
                 name: typeof run === 'object' ? run?.name || '' : '',
                 datasetId: '',
-                ragEndpoint: fixedEvaluationEndpoint,
+                ragEndpoint: fixedEvaluationEndpoint.value,
                 metrics: [...defaultEvaluationMetrics],
-                concurrency: 5,
+                concurrency: 3,
                 threshold: 0.7,
                 modelUrl: '',
                 modelKey: '',
@@ -992,9 +996,9 @@ createApp({
                 evaluationCreateForm.value = {
                     name: detail.name || '',
                     datasetId: detail.dataset?.id || '',
-                    ragEndpoint: detail.ragEndpoint || fixedEvaluationEndpoint,
+                    ragEndpoint: detail.ragEndpoint || fixedEvaluationEndpoint.value,
                     metrics: [...(detail.selectedMetrics || defaultEvaluationMetrics)],
-                    concurrency: Number(detail.concurrency) || 5,
+                    concurrency: Number(detail.concurrency) || 3,
                     threshold: Number(detail.threshold ?? 0.7),
                     modelUrl: '',
                     modelKey: '',
@@ -1094,9 +1098,9 @@ createApp({
                 await APP_API.createEvaluationTask(backendUrl.value, {
                     name: evaluationCreateForm.value.name.trim(),
                     dataset_id: evaluationCreateForm.value.datasetId,
-                    rag_endpoint: fixedEvaluationEndpoint,
+                    rag_endpoint: fixedEvaluationEndpoint.value,
                     metrics: evaluationCreateForm.value.metrics,
-                    concurrency: Number(evaluationCreateForm.value.concurrency) || 5,
+                    concurrency: Number(evaluationCreateForm.value.concurrency) || 3,
                     threshold: Number(evaluationCreateForm.value.threshold),
                     model_url: evaluationCreateForm.value.modelUrl.trim() || undefined,
                     model_key: evaluationCreateForm.value.modelKey.trim() || undefined,
@@ -1190,6 +1194,27 @@ createApp({
         const formatScore = (score) => (
             score === null || score === undefined ? '--' : `${(Number(score) * 100).toFixed(1)}%`
         );
+        const evaluationProgressValue = (run) => {
+            const value = Number(run?.progress || 0);
+            return Math.max(0, Math.min(100, Number.isFinite(value) ? value : 0));
+        };
+        const formatEvaluationProgress = (progress) => {
+            const value = Math.max(0, Math.min(100, Number(progress || 0)));
+            if (!Number.isFinite(value)) return '0%';
+            return value % 1 === 0 ? `${value.toFixed(0)}%` : `${value.toFixed(1)}%`;
+        };
+        const evaluationProgressStyle = (run) => {
+            const value = evaluationProgressValue(run);
+            return {
+                width: `${value}%`,
+                minWidth: value > 0 ? '2px' : '0'
+            };
+        };
+        const evaluationSampleProgressText = (run) => {
+            const total = Number(run?.totalSamples ?? run?.dataset?.sampleCount ?? 0);
+            const completed = Number(run?.completedSamples ?? 0);
+            return `${Math.max(0, completed)}/${Math.max(0, total)} 条`;
+        };
         const formatPercent = (score) => (
             score === null || score === undefined ? '--' : `${Math.round(Number(score) * 100)}%`
         );
@@ -1645,6 +1670,7 @@ createApp({
             runningEvaluationCount,
             evaluationMetricOptions,
             evaluationMetricRows,
+            evaluationCaseRows,
             effectiveEvaluationModel,
             evaluationView,
             evaluationFormMode,
@@ -1667,6 +1693,9 @@ createApp({
             exportEvaluationReport,
             formatEvaluationDate,
             formatScore,
+            formatEvaluationProgress,
+            evaluationProgressStyle,
+            evaluationSampleProgressText,
             formatPercent,
             scoreWidth,
             stageHeight,

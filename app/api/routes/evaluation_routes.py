@@ -8,6 +8,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from app.common.response import error, ok
 from app.modules.evaluations.rag_service import (
+    default_rag_evaluation_endpoint,
     golden_dataset_service,
     normalize_metric_names,
     rag_evaluation_service,
@@ -16,7 +17,6 @@ from app.modules.identity.auth import get_current_user_id
 
 
 router = APIRouter(tags=["ragas-evaluation"])
-DEFAULT_RAG_EVALUATION_ENDPOINT = "http://0.0.0.0:8081/api/v1/rag/chat"
 
 
 class CreateRagEvaluationRequest(BaseModel):
@@ -42,7 +42,7 @@ class CreateEvaluationRequest(BaseModel):
 
     name: str = Field(..., min_length=1, max_length=100)
     dataset_id: str
-    rag_endpoint: str = DEFAULT_RAG_EVALUATION_ENDPOINT
+    rag_endpoint: str = Field(default_factory=default_rag_evaluation_endpoint)
     metrics: list[str] = Field(default_factory=lambda: [
         "faithfulness",
         "answer_relevancy",
@@ -50,7 +50,7 @@ class CreateEvaluationRequest(BaseModel):
         "context_recall",
         "answer_correctness",
     ])
-    concurrency: int = Field(default=5, ge=1, le=20)
+    concurrency: int = Field(default=3, ge=1, le=20)
     weights: dict[str, float] = Field(default_factory=dict)
     threshold: float = Field(default=0.7, ge=0, le=1)
     model_url: str | None = Field(

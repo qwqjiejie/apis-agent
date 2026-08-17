@@ -315,13 +315,19 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True,
 app.add_middleware(RateLimitMiddleware)
 
 
+def _request_log_path(request: Request) -> str:
+    path = unquote(request.url.path)
+    if request.url.query:
+        path = f"{path}?{request.url.query}"
+    return path
+
+
 @app.middleware("http")
 async def log_requests(request: Request, call_next):
     trace_id = request.headers.get("X-Trace-Id", "") or generate_trace_id()
     session_id = request.headers.get("X-Session-Id", "")
     set_trace_context(trace_id=trace_id, session_id=session_id)
-    url = unquote(str(request.url))
-    logger.info(f"{request.method} {url}")
+    logger.info("%s %s", request.method, _request_log_path(request))
     response = await call_next(request)
     response.headers["X-Trace-Id"] = trace_id
     return response

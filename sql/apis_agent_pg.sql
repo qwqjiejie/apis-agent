@@ -180,3 +180,73 @@ CREATE TABLE IF NOT EXISTS agentx_user (
 
 CREATE UNIQUE INDEX uk_user_user_id ON agentx_user(user_id);
 CREATE UNIQUE INDEX uk_user_username ON agentx_user(username);
+
+
+-- =============================================================
+-- 8. RAG evaluation task and case tables
+-- =============================================================
+CREATE TABLE IF NOT EXISTS agentx_rag_evaluation (
+    id                  BIGSERIAL PRIMARY KEY,
+    evaluation_id       VARCHAR(64) NOT NULL,
+    user_id             VARCHAR(64) NOT NULL DEFAULT '',
+    name                VARCHAR(100) NOT NULL,
+    status              VARCHAR(32) NOT NULL DEFAULT 'queued',
+    progress            DOUBLE PRECISION NOT NULL DEFAULT 0,
+    threshold           DOUBLE PRECISION NOT NULL DEFAULT 0.7,
+    rag_endpoint        VARCHAR(1000),
+    selected_metrics    JSONB DEFAULT '[]',
+    concurrency         INT NOT NULL DEFAULT 1,
+    weights             JSONB DEFAULT '{}',
+    dataset_snapshot    JSONB NOT NULL DEFAULT '{}',
+    model_config        JSONB NOT NULL DEFAULT '{}',
+    models              JSONB NOT NULL DEFAULT '{}',
+    stages              JSONB NOT NULL DEFAULT '[]',
+    metric_definitions  JSONB NOT NULL DEFAULT '{}',
+    report_json         JSONB,
+    overall_score       DOUBLE PRECISION,
+    error_msg           TEXT,
+    started_at          TIMESTAMPTZ,
+    completed_at        TIMESTAMPTZ,
+    resumed_at          TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX uk_rag_eval_id ON agentx_rag_evaluation(evaluation_id);
+CREATE INDEX idx_rag_eval_user_created ON agentx_rag_evaluation(user_id, created_at DESC);
+CREATE INDEX idx_rag_eval_status ON agentx_rag_evaluation(status);
+
+CREATE TABLE IF NOT EXISTS agentx_rag_evaluation_case (
+    id                  BIGSERIAL PRIMARY KEY,
+    case_id             VARCHAR(64) NOT NULL,
+    evaluation_id       VARCHAR(64) NOT NULL,
+    user_id             VARCHAR(64) NOT NULL DEFAULT '',
+    sample_index        INT NOT NULL,
+    sample_id           VARCHAR(128) NOT NULL,
+    status              VARCHAR(32) NOT NULL DEFAULT 'pending',
+    progress            DOUBLE PRECISION NOT NULL DEFAULT 0,
+    question            TEXT NOT NULL,
+    reference           TEXT,
+    reference_contexts  JSONB DEFAULT '[]',
+    response            TEXT,
+    retrieved_contexts  JSONB DEFAULT '[]',
+    metrics             JSONB,
+    result_json         JSONB,
+    error_msg           TEXT,
+    difficulty          VARCHAR(32),
+    category            VARCHAR(100),
+    question_type       VARCHAR(32),
+    source_mode         VARCHAR(32),
+    started_at          TIMESTAMPTZ,
+    completed_at        TIMESTAMPTZ,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX uk_rag_eval_case_id ON agentx_rag_evaluation_case(case_id);
+CREATE INDEX idx_rag_eval_case_eval_status ON agentx_rag_evaluation_case(evaluation_id, status, sample_index);
+CREATE INDEX idx_rag_eval_case_eval_index ON agentx_rag_evaluation_case(evaluation_id, sample_index);
+CREATE INDEX idx_rag_eval_case_user ON agentx_rag_evaluation_case(user_id);
+
+COMMENT ON TABLE agentx_rag_evaluation IS 'RAG evaluation task table';
+COMMENT ON TABLE agentx_rag_evaluation_case IS 'Per-sample RAG evaluation execution table';

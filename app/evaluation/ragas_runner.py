@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from app.evaluation.ragas_advice import build_metric_advice
+from app.evaluation.ragas_advice import METRIC_DEFINITIONS, build_metric_advice
 
 
 logger = logging.getLogger("apis")
 LOG_TEXT_LIMIT = 1200
 LOG_CONTEXT_PREVIEW_LIMIT = 3
 LOG_CONTEXT_TEXT_LIMIT = 320
+DEFAULT_METRIC_TIMEOUT_SECONDS = 60.0
+DEFAULT_RAGAS_JUDGE_SYSTEM_PROMPT = """你是 RAGAS 测评裁判。
+所有回复必须严格遵守调用方提供的 JSON Schema，只输出合法 JSON，不要输出 Markdown、解释、前后缀或思考过程。
+若 Schema 包含 reason 字段，reason 必须是一句话，尽量不超过 30 个汉字。
+若 Schema 包含 score 字段，请仅输出如下 JSON，不要输出任何其他内容：{"reason":"一句话理由","score":0.0}。
+score 必须是 0.0 到 1.0 的数字。
+若 Schema 需要 statements、claims、classifications、verdict、attributed 或 noncommittal 等字段，只输出这些必需字段对应的紧凑 JSON，列表只保留必要项目，reason 仍保持一句话。"""
 
 GENERATION_PROMPT = """请仅根据给定上下文回答问题。上下文不足时明确说明无法确定。
 
@@ -76,6 +85,35 @@ def _summarize_metric_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
         else:
             summary[key] = _short_text(value)
     return summary
+
+
+def _metric_timeout_seconds() -> float:
+    try:
+        from app.config.settings import get_settings
+
+        settings = get_settings()
+        timeout = float(
+            getattr(settings, "ragas_metric_timeout_seconds", 0)
+            or settings.external_operation_timeout_seconds
+        )
+    except Exception:
+        timeout = DEFAULT_METRIC_TIMEOUT_SECONDS
+    return max(1.0, timeout)
+
+
+def _ragas_judge_model_kwargs(settings: Any) -> dict[str, Any]:
+    max_tokens = int(getattr(settings, "ragas_judge_max_tokens", 512) or 512)
+    kwargs: dict[str, Any] = {
+        "temperature": 0,
+        "max_tokens": max(64, max_tokens),
+        "system_prompt": (
+            getattr(settings, "ragas_judge_system_prompt", "")
+            or DEFAULT_RAGAS_JUDGE_SYSTEM_PROMPT
+        ),
+    }
+    if bool(getattr(settings, "ragas_judge_disable_thinking", False)):
+        kwargs["extra_body"] = {"enable_thinking": False}
+    return kwargs
 
 
 def _non_empty_strings(value: Any, field_name: str) -> list[str]:
@@ -235,16 +273,22 @@ def build_ragas_clients(model_config: dict[str, Any] | None = None):
         "timeout": settings.external_operation_timeout_seconds,
         "max_retries": settings.external_retry_attempts,
     }
+    embedding_client_options = {
+        "api_key": settings.resolved_embedding_api_key,
+        "base_url": settings.resolved_embedding_base_url,
+        "timeout": settings.external_operation_timeout_seconds,
+        "max_retries": settings.external_retry_attempts,
+    }
     judge = llm_factory(
         runtime_model.get("model") or settings.resolved_ragas_judge_model,
         provider="openai",
         client=AsyncOpenAI(**client_options),
-        temperature=0,
+        **_ragas_judge_model_kwargs(settings),
     )
     embeddings = embedding_factory(
         "openai",
         model=settings.embedding_model,
-        client=AsyncOpenAI(**client_options),
+        client=AsyncOpenAI(**embedding_client_options),
     )
     return judge, embeddings
 
@@ -320,9 +364,10 @@ async def evaluate_sample(
     else:
         metric_calls = {name: kwargs for name, kwargs in calls.items() if name in selected_metrics}
 
-    results = {}
     log_context = runtime_log_context or {}
-    for name, kwargs in metric_calls.items():
+    metric_timeout = _metric_timeout_seconds()
+
+    async def _score_one(name: str, kwargs: dict) -> tuple[str, dict]:
         logger.info(
             "RAG 测评LLM请求 evaluation=%s sample=%s metric=%s 参数=%s",
             log_context.get("evaluation_id"),
@@ -331,15 +376,19 @@ async def evaluate_sample(
             {
                 "judge_model": log_context.get("judge_model") or "config_default",
                 "threshold": threshold,
+                "timeout_seconds": metric_timeout,
                 **_summarize_metric_kwargs(kwargs),
             },
         )
         try:
-            raw_result = await metrics[name].ascore(**kwargs)
+            raw_result = await asyncio.wait_for(
+                metrics[name].ascore(**kwargs),
+                timeout=metric_timeout,
+            )
             score = float(raw_result.value)
             if not math.isfinite(score):
                 raise ValueError(f"Ragas 返回非有限分数: {score}")
-            results[name] = {
+            result = {
                 "score": score,
                 "passed": score >= threshold,
                 "reason": raw_result.reason,
@@ -356,13 +405,23 @@ async def evaluate_sample(
                     "reason": _short_text(raw_result.reason),
                 },
             )
-        except Exception as exc:
-            results[name] = {
+            return name, result
+        except TimeoutError:
+            reason = f"TimeoutError: Ragas 指标计算超过 {metric_timeout:.1f} 秒"
+            logger.warning(
+                "RAG 测评LLM失败 evaluation=%s sample=%s metric=%s 结果=%s",
+                log_context.get("evaluation_id"),
+                sample.sample_id,
+                name,
+                {"error": reason},
+            )
+            return name, {
                 "score": None,
                 "passed": False,
-                "reason": f"{type(exc).__name__}: {exc}",
+                "reason": reason,
                 "optimization": build_metric_advice(name, 0.0, threshold),
             }
+        except Exception as exc:
             logger.warning(
                 "RAG 测评LLM失败 evaluation=%s sample=%s metric=%s 结果=%s",
                 log_context.get("evaluation_id"),
@@ -370,6 +429,17 @@ async def evaluate_sample(
                 name,
                 {"error": f"{type(exc).__name__}: {exc}"},
             )
+            return name, {
+                "score": None,
+                "passed": False,
+                "reason": f"{type(exc).__name__}: {exc}",
+                "optimization": build_metric_advice(name, 0.0, threshold),
+            }
+
+    scored = await asyncio.gather(
+        *[_score_one(name, kwargs) for name, kwargs in metric_calls.items()]
+    )
+    results = {name: result for name, result in scored}
 
     return {
         "id": sample.sample_id,
@@ -389,26 +459,57 @@ def build_report(
     threshold: float,
     judge_model: str,
     ragas_version: str,
+    expected_metrics: Iterable[str] | None = None,
+    total_cases: int | None = None,
 ) -> dict:
     grouped: dict[str, list[float]] = {}
     failures: dict[str, int] = {}
+    metric_names = {
+        name for name in (expected_metrics or []) if name in METRIC_DEFINITIONS
+    }
+    use_expected_metrics = expected_metrics is not None
+    case_total = max(int(total_cases or len(cases)), len(cases))
+    sample_level_failures = max(case_total - len(cases), 0)
+
     for case in cases:
-        for name, result in case["metrics"].items():
-            if result["score"] is None:
+        case_metrics = {
+            name: result
+            for name, result in (case.get("metrics") or {}).items()
+            if name in METRIC_DEFINITIONS
+        }
+        if not use_expected_metrics:
+            metric_names.update(case_metrics)
+
+    for name in metric_names:
+        failures[name] = sample_level_failures
+        for case in cases:
+            result = (case.get("metrics") or {}).get(name)
+            if not result or result.get("score") is None:
+                failures[name] = failures.get(name, 0) + 1
+                continue
+            score = float(result["score"])
+            if not math.isfinite(score):
                 failures[name] = failures.get(name, 0) + 1
                 continue
             grouped.setdefault(name, []).append(result["score"])
 
     summary = {}
-    for name in sorted(set(grouped) | set(failures)):
+    for name in sorted(metric_names):
         scores = grouped.get(name, [])
         average = sum(scores) / len(scores) if scores else None
         advice_score = average if average is not None else 0.0
+        failed_cases = failures.get(name, 0)
+        successful_cases = len(scores)
+        coverage = successful_cases / case_total if case_total else 0.0
+        full_coverage = case_total > 0 and failed_cases == 0 and successful_cases == case_total
         summary[name] = {
             "average": average,
-            "successful_cases": len(scores),
-            "failed_cases": failures.get(name, 0),
-            "passed": average is not None and average >= threshold,
+            "successful_cases": successful_cases,
+            "failed_cases": failed_cases,
+            "total_cases": case_total,
+            "coverage": coverage,
+            "full_coverage": full_coverage,
+            "passed": full_coverage and average is not None and average >= threshold,
             "optimization": build_metric_advice(name, advice_score, threshold),
         }
 
@@ -436,4 +537,5 @@ def build_report(
         "summary": summary,
         "optimization_plan": optimization_plan,
         "cases": cases,
+        "case_total": case_total,
     }

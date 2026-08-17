@@ -51,7 +51,10 @@ LLM_MODEL=main-model
 RAGAS_JUDGE_MODEL=stronger-judge-model
 
 # Answer Relevancy 会使用该 Embedding 模型
-EMBEDDING_MODEL=text-embedding-v4
+EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
+EMBEDDING_API_KEY=ollama
+EMBEDDING_MODEL=qwen3-embedding:8b
+EMBEDDING_DIM=4096
 ```
 
 `RAGAS_JUDGE_MODEL` 留空时回退到 `LLM_MODEL`。正式评估应固定裁判模型版本、提示词、
@@ -96,7 +99,7 @@ Embedding 模型和数据集，避免把裁判变化误认为 RAG 质量变化�
 - `response` 和 `retrieved_contexts` 都存在：直接评估冻结结果，适合稳定复现实验。
 - 缺少 `response`：使用主模型基于给定上下文生成回答。
 - 缺少 `retrieved_contexts`：必须提供 `file_id`，脚本调用当前项目的真实检索链。
-- 缺少 `reference`：只运行三个无参考指标；适合框架联调和趋势观察，不适合作为正式回归门禁。
+- 缺少 `reference`：只运行 Faithfulness、Answer Relevancy 和无参考 Context Precision；适合框架联调和趋势观察，不适合作为正式回归门禁。
 - 兼容旧字段 `input`、`actual_output`、`retrieval_context`、`expected_output`。
 
 `retrieved_contexts` 必须保存最终顺序。Context Precision 是排序敏感指标，如果把 chunk
@@ -136,8 +139,9 @@ Embedding 模型和数据集，避免把裁判变化误认为 RAG 质量变化�
 `RAGAS_JUDGE_MODEL`；`RAGAS_JUDGE_MODEL` 留空时继续回退到 `LLM_MODEL`。如果在页面填写
 模型参数，只影响本次测评，不会修改配置文件。
 
-创建成功后任务在后台运行。测评列表和详情面板每 3 秒轮询一次运行状态，展示进度百分比、状态、
-错误信息和总分。
+创建成功后任务在后台运行。测评列表和详情面板每 3 秒轮询一次运行状态，展示进度百分比、已完成样本数、
+状态、错误信息和总分。进度按 `已完成样本数 / 总样本数` 计算并保留小数，例如 200 条数据每完成
+1 条会增加 0.5%。
 
 测评执行被提交到专用后台线程池，不在 FastAPI 主事件循环中直接运行。Ragas、RAG 端点或大模型 SDK
 内部即使出现同步阻塞，也只会影响测评线程，不应阻塞刷新测评列表、查看详情、聊天等其它业务接口。
@@ -181,7 +185,7 @@ RAG 端点承载能力和日志量逐步调大。
 
 - 任务开始：测评 ID、名称、执行模式、样本数、已完成样本数、指标、裁判模型、并发数、阈值。
 - 当前样本：样本序号、总数、样本 ID、问题、黄金答案、参考上下文摘要、难度、分类、问题类型。
-- RAG 请求：当前样本调用的 RAG endpoint 路径和问题摘要，只打印路径，不打印 `http://0.0.0.0:8081` 这类 scheme、host、port。
+- RAG 请求：当前样本调用的 RAG endpoint 路径和问题摘要，只打印路径，不打印 `http://127.0.0.1:8080` 这类 scheme、host、port。
 - RAG 响应：当前样本的 RAG 答案和检索上下文摘要。
 - 主 LLM 请求：模型名、问题、上下文数量、上下文字数、提示词长度。
 - 主 LLM 结果：生成回答摘要。
@@ -261,8 +265,8 @@ Faithfulness = 上下文可支持的回答断言数 / 回答断言总数
 1. 将回答拆成最小事实断言，例如“产品 A 在 2025 年发布”应拆为实体、事件和时间。
 2. 为每个断言标记支持它的 chunk 编号。
 3. 没有证据的断言标记为“模型先验”，有冲突证据的标记为“证据冲突”。
-4. 检查同一用例的 Context Precision。如果 Precision 也低，应先减少上下文噪声。
-5. 检查 Factual Correctness。如果忠实度高但正确性低，问题可能是上下文或黄金答案覆盖。
+4. 检查同一用例的 Context Recall。如果 Recall 低，应先补齐必要证据。
+5. 检查 Answer Relevancy。如果忠实度高但相关性低，问题通常在答案组织或问题理解。
 
 ### 6.4 如何提高分数
 
@@ -276,12 +280,12 @@ Faithfulness = 上下文可支持的回答断言数 / 回答断言总数
 
 检索侧：
 
-- 减少无关或冲突 chunk，优先优化 Context Precision。
+- 减少无关或冲突 chunk，避免干扰模型识别可用证据。
 - 保留标题、章节、时间和来源信息，让模型能判断证据边界与新旧版本。
 - 对长 chunk 重新切分，避免一个 chunk 同时混合多个主题。
 
-不要通过让回答变得极短来“刷高”忠实度。应同时观察 Answer Relevancy 和 Factual
-Correctness，保证回答既有依据又完整正确。
+不要通过让回答变得极短来“刷高”忠实度。应同时观察 Answer Relevancy 和 Context
+Recall，保证回答既有依据、又切题，并且必要证据没有漏召回。
 
 参考：[Ragas Faithfulness 文档](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/)。
 
@@ -322,101 +326,13 @@ Answer Relevancy 判断回答是否对准用户问题。Ragas 会从 `response` 
 - 优化 Embedding 模型前先固定测试集，因为更换 Embedding 会直接改变这个指标的尺度。
 
 Answer Relevancy 高不代表答案正确。例如一个围绕问题展开但事实错误的回答仍可能高分，
-必须与 Faithfulness 和 Factual Correctness 联合判断。
+必须与 Faithfulness 和 Context Recall 联合判断。
 
 参考：[Ragas Answer Relevancy 文档](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/answer_relevance/)。
 
-## 8. Context Precision Without Reference：无参考上下文精确率
+## 8. Context Recall：上下文召回率
 
 ### 8.1 代表什么
-
-该指标判断每个 `retrieved_contexts` 是否有助于支撑当前 `response`，并奖励相关 chunk
-排在更前面。它对顺序敏感：相关 chunk 越早出现，得分通常越高。
-
-可把它理解为一种平均精确率：在每个被判定为相关的排名位置 `k` 计算
-`Precision@k = 前 k 个结果中的相关结果数 / k`，再对这些位置的 Precision 取平均。
-所以同样一组 chunk，仅交换前后顺序也会改变分数。
-
-输入字段：`user_input`、`response`、`retrieved_contexts`。
-
-“Without Reference”意味着它把当前回答当作判断 chunk 是否有用的依据。回答如果本身
-错误或遗漏关键信息，这个指标也可能给出误导性高分。因此它适合黄金集到位前做趋势观察，
-不能替代带参考版本。
-
-### 8.2 低分通常说明什么
-
-- 初召回引入了大量只在关键词上相似、实际不能回答问题的 chunk。
-- RRF 把多个查询变体共同出现但价值不高的 chunk 推到了前面。
-- Dynamic TopK 的阈值过松，低质量结果进入最终上下文。
-- LLM Relevance Filter 没有过滤掉高相似度噪声。
-- chunk 太大，一个片段中相关内容占比很低。
-- 元数据过滤不足，其他文件、章节或时间版本的内容占据前排。
-
-### 8.3 如何定位
-
-1. 保存并比较四个阶段的列表：原始向量召回、RRF 后、Dynamic TopK 后、LLM Filter 后。
-2. 对最终 top-k 逐条标记“直接支撑、仅主题相关、无关、冲突”。
-3. 记录第一个无关 chunk 的排名以及无关 chunk 占比。
-4. 比较原问题与每个查询改写的召回结果，定位哪个变体引入噪声。
-5. 检查 `file_id`、章节和时间过滤是否在搜索阶段生效。
-
-### 8.4 如何提高分数
-
-- 引入或调优 cross-encoder/LLM reranker，而不是只依赖向量相似度。
-- 基于验证集调整 `top_k`、`min_score` 和 `drop_ratio`，每次只改一个变量。
-- 对 FACTUAL 问题保留多查询，对 SPECIFIC 问题减少查询扩展。
-- 让标题、章节路径、文档类型等元数据参与检索和排序。
-- 调整 chunk 大小与 overlap，让每个 chunk 尽量围绕单一语义主题。
-- 构造 hard negative：关键词高度相似但答案错误的片段，用于验证 reranker。
-
-本项目特别需要注意：`RetrievalPipeline.retrieve()` 当前先从共享 Collection 取 top-k，
-随后才在 Python 中按 `file_id` 过滤。其他文件的结果可能提前占满候选位。若 Precision 或
-Recall 在多文件环境明显下降，应优先把 `file_id` 标量过滤下推到 Milvus 搜索表达式。
-
-参考：[Ragas Context Precision 文档](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_precision/)。
-
-## 9. Context Precision With Reference：带参考上下文精确率
-
-### 9.1 代表什么
-
-带参考版本不再以当前回答为准，而是判断每个 chunk 是否有助于生成 `reference`，并衡量
-相关 chunk 是否排在无关 chunk 之前。它更适合正式黄金集，因为主模型回答错误时不会反过来
-污染检索质量判断。
-
-它与无参考版本使用相同的排序思想，区别只在于“相关”的判定依据从 `response` 换成了
-`reference`。
-
-输入字段：`user_input`、`reference`、`retrieved_contexts`。
-
-### 9.2 低分通常说明什么
-
-- 黄金答案所需证据存在，但排序靠后。
-- 最终上下文混入大量与黄金答案无关的片段。
-- 查询改写、RRF 权重或相似度排序偏向了错误主题。
-- 黄金答案包含语料库中不存在的信息，导致所有 chunk 看起来都不相关。
-- `reference` 写得过度详细，包含并非业务必需的事实。
-
-### 9.3 如何定位
-
-1. 将 `reference` 拆为原子事实，并为每个事实标记支持它的 chunk。
-2. 查看支持 chunk 的实际排名，区分“已召回但靠后”和“完全未召回”。
-3. 前者归 Precision/排序，后者归 Recall/初召回，不要混在一起调参数。
-4. 检查低分是否集中在表格、长文档、跨章节问题或特定文档类型。
-5. 人工复核 `reference` 是否忠于语料，排除黄金答案标注错误。
-
-### 9.4 如何提高分数
-
-- 为 reranker 增加与黄金事实匹配的训练或 few-shot 样本。
-- 基于黄金集网格搜索 TopK、相似度阈值、RRF 的 `k` 和候选数。
-- 将查询中的实体、章节、时间范围转成结构化过滤条件。
-- 对标题与正文分别建权重，避免短标题或公共术语主导相似度。
-- 记录每次调整的 Precision 与 Recall，防止通过缩小 TopK 提高 Precision 却损失 Recall。
-
-优化目标不是“返回越少越好”，而是在不丢失必要证据的前提下，让高价值证据尽量靠前。
-
-## 10. Context Recall：上下文召回率
-
-### 10.1 代表什么
 
 Context Recall 判断黄金答案中的必要事实有多少能由检索上下文支撑。Ragas 会把
 `reference` 拆成若干断言，再检查每条断言能否归因到 `retrieved_contexts`：
@@ -427,7 +343,7 @@ Context Recall = 上下文可支持的黄金答案断言数 / 黄金答案断言
 
 输入字段：`user_input`、`reference`、`retrieved_contexts`。它必须有 `reference`。
 
-### 10.2 低分通常说明什么
+### 8.2 低分通常说明什么
 
 - 知识库根本没有黄金答案所需信息。
 - 文档解析丢失了表格、图片文字、页眉标题或关键段落。
@@ -437,7 +353,7 @@ Context Recall = 上下文可支持的黄金答案断言数 / 黄金答案断言
 - 查询改写数量不足，或者改写遗漏了关键限定条件。
 - 先取共享 Collection 的 top-k 再按 `file_id` 过滤，导致目标文件候选被挤出。
 
-### 10.3 如何定位
+### 8.3 如何定位
 
 1. 把 `reference` 拆成事实清单，为每条事实搜索原始语料。
 2. 原始语料不存在：归因到知识覆盖或黄金答案错误。
@@ -446,7 +362,7 @@ Context Recall = 上下文可支持的黄金答案断言数 / 黄金答案断言
 5. 大候选集存在、最终 top-k 消失：归因到 RRF、阈值、排序或过滤。
 6. 按问题类型和文档类型统计漏召回事实，避免只修单个样本。
 
-### 10.4 如何提高分数
+### 8.4 如何提高分数
 
 语料与索引：
 
@@ -459,91 +375,36 @@ Context Recall = 上下文可支持的黄金答案断言数 / 黄金答案断言
 
 - 使用原问题、多查询改写和关键词检索组成混合召回。
 - 对精确实体使用 BM25/关键词通道，向量检索负责语义表达差异。
-- 在 Precision 尚可时提高候选 TopK，再交给 reranker 收敛。
+- 在噪声可控时提高候选 TopK，再交给 reranker 收敛。
 - 把 `file_id`、租户、版本等过滤条件下推到向量数据库。
 - 对漏召回样本建立固定回归集，比较不同 Embedding 模型。
 
-Recall 优化通常会带来更多噪声，因此提高 Recall 后必须重新检查 Context Precision，
+Recall 优化通常会带来更多噪声，因此提高 Recall 后必须抽查上下文质量和 Faithfulness，
 不能只通过无限增大 TopK 获得表面改善。
 
 参考：[Ragas Context Recall 文档](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/context_recall/)。
 
-## 11. Factual Correctness：事实正确性
-
-### 11.1 代表什么
-
-Factual Correctness 比较 `response` 与 `reference` 的事实重合度。Ragas 将两者拆成原子
-断言，并统计：
-
-```text
-TP：回答中存在、黄金答案中也存在的断言
-FP：回答中存在、黄金答案中不存在或冲突的断言
-FN：黄金答案中存在、回答中遗漏的断言
-
-Precision = TP / (TP + FP)
-Recall    = TP / (TP + FN)
-F1        = Precision 与 Recall 的调和平均
-```
-
-当前代码使用 Ragas 默认 `mode="f1"`，同时惩罚错误新增和事实遗漏。输入字段为
-`response`、`reference`；它不读取 `retrieved_contexts`。
-
-### 11.2 低分通常说明什么
-
-- 回答遗漏黄金答案中的关键事实，形成 FN。
-- 回答包含黄金答案没有或与之冲突的事实，形成 FP。
-- 检索上下文不完整，模型没有获得回答所需证据。
-- 上下文完整但模型没有正确抽取、计算或综合。
-- `reference` 不完整、过时、粒度不一致，造成裁判误判。
-- 数字单位、时间范围、条件限定或实体指代存在细微差异。
-
-### 11.3 如何定位
-
-1. 对 response/reference 做原子事实 diff，分别列出 TP、FP、FN。
-2. 对 FN 检查 Context Recall：证据没召回就修检索，证据已召回就修生成完整性。
-3. 对 FP 检查 Faithfulness：没有上下文证据是幻觉，有证据则可能是黄金答案不完整或冲突。
-4. 对数字和计算类错误单独归类，不要与普通知识缺失混合统计。
-5. 人工复核低分样本的 `reference`，确认黄金答案包含所有允许表达的等价事实。
-
-### 11.4 如何提高分数
-
-- 提示模型覆盖问题要求的所有子项，并在生成后执行遗漏检查。
-- 对事实型回答使用“结论、证据、条件”结构，避免省略适用范围。
-- 对数字、日期和单位增加确定性校验或工具计算。
-- 若 Context Recall 低，先补召回；若 Faithfulness 低，先约束无依据新增。
-- 改善黄金答案：包含必要事实与可接受同义表达，但不加入语料无法支持的内容。
-- 高风险业务可将 `atomicity` 和 `coverage` 调为 `high`，获得更细粒度的事实检查；这会
-  增加裁判调用成本和分数敏感度。
-
-不要把 Factual Correctness 当作单独的“答案质量总分”。它不评价表达是否切题，也不
-证明事实来自检索证据，所以必须联合 Answer Relevancy 与 Faithfulness。
-
-参考：[Ragas Factual Correctness 文档](https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/factual_correctness/)。
-
-## 12. 指标组合诊断
+## 9. 指标组合诊断
 
 组合比单项分数更有定位价值：
 
 | 现象 | 常见结论 | 优先动作 |
 |---|---|---|
-| Recall 低，Precision 高 | 返回内容较干净，但漏掉必要证据 | 扩大和改善初召回，不要先缩小 TopK |
-| Recall 高，Precision 低 | 必要证据已找到，但噪声很多或排序差 | reranker、阈值、元数据过滤、缩减最终 TopK |
-| Recall/Precision 高，Faithfulness 低 | 证据足够，但生成模型仍无依据扩写 | 强化证据约束、引用和生成后校验 |
-| Faithfulness 高，Factual Correctness 低 | 回答忠于上下文，但上下文不完整/错误，或回答遗漏黄金事实 | 先看 Recall，再检查语料与 reference |
-| Factual Correctness 高，Faithfulness 低 | 模型可能靠自身知识答对，但没有使用检索证据 | 这是脆弱的“碰巧正确”，应修证据约束 |
-| Answer Relevancy 高，Factual Correctness 低 | 很切题，但事实错误或不完整 | 做事实 diff，再按 FP/FN 处理 |
-| Factual Correctness 高，Answer Relevancy 低 | 包含正确事实，但结构冗余或没有直接回应要求 | 优化答案组织和子问题覆盖 |
+| Context Recall 低，Faithfulness 低 | 必要证据没召回，生成只能猜或使用不充分证据 | 先补召回，再约束生成 |
+| Context Recall 高，Faithfulness 低 | 证据已进入上下文，但模型仍无依据扩写或误用证据 | 强化证据约束、引用和生成后校验 |
+| Faithfulness 高，Answer Relevancy 低 | 回答有依据，但没有直接覆盖用户问题 | 优化问题理解、答案结构和子问题覆盖 |
+| Answer Relevancy 高，Faithfulness 低 | 很切题，但存在无证据断言 | 收紧提示词，要求证据不足时拒答或说明不确定 |
+| Context Recall 低，Answer Relevancy 高 | 回答形式切题，但必要事实可能缺失 | 回到语料覆盖、切块和召回参数排查 |
 | 所有指标都低 | 数据、链路或裁判配置可能存在系统性问题 | 先人工检查 5 至 10 条样本和字段映射 |
 
 推荐调优顺序：
 
 1. 先修数据质量与 Context Recall，保证必要证据存在并能进入候选集。
-2. 再修 Context Precision，让有效证据排在前面并减少最终上下文噪声。
-3. 然后修 Faithfulness，确保每条回答断言有证据。
-4. 最后结合 Answer Relevancy 与 Factual Correctness 优化完整性、直接性和事实表达。
-5. 每轮只修改一个主要变量，用同一数据集和裁判配置重跑。
+2. 再修 Faithfulness，确保每条回答断言有证据。
+3. 最后结合 Answer Relevancy 优化完整性、直接性和答案组织。
+4. 每轮只修改一个主要变量，用同一数据集和裁判配置重跑。
 
-## 13. 如何阅读 JSON 报告
+## 10. 如何阅读 JSON 报告
 
 单条用例结构：
 
@@ -559,7 +420,7 @@ cases[].metrics.<metric>.optimization.next_step
 
 顶层 `summary` 是各指标平均分、成功用例数和失败用例数；`optimization_plan` 按平均分
 从低到高排列。排在第一位的指标不一定要立即修改，先用本教程的组合诊断确认它是否是上游
-根因。例如 Factual Correctness 低可能只是 Context Recall 低的下游表现。
+根因。例如 Faithfulness 低可能只是 Context Recall 低的下游表现。
 
 不要只看平均分。正式报告至少同时观察：
 
@@ -569,7 +430,7 @@ cases[].metrics.<metric>.optimization.next_step
 - P10/P50 等分位数，避免少量高分掩盖长尾问题。
 - `failed_cases`，指标执行失败不能按 0 分或跳过后继续发布。
 
-## 14. 黄金数据集建设建议
+## 11. 黄金数据集建设建议
 
 正式黄金集到位后，评估质量首先取决于标注质量：
 
@@ -584,12 +445,12 @@ cases[].metrics.<metric>.optimization.next_step
 建议先用 30 至 50 条高质量样本校准指标和裁判，再扩展规模。用人工判断检查“高分是否真的
 好、低分是否真的差”，确认裁判与业务标准一致后再设置发布门槛。
 
-## 15. 常见误区
+## 12. 常见误区
 
 - 把 Faithfulness 当成事实正确性：它只证明回答能被当前上下文支持。
 - 把 Answer Relevancy 当成正确性：切题的错误答案仍可能高分。
-- 用无参考 Precision 代替黄金集：错误 response 会污染 chunk 相关性判断。
-- 只提高 TopK：可能提升 Recall，同时显著降低 Precision 和 Faithfulness。
+- 缺少黄金答案时强行判断召回：Context Recall 必须依赖可靠的 `reference`。
+- 只提高 TopK：可能提升 Recall，同时显著增加噪声并拉低 Faithfulness。
 - 只看均值：长尾失败往往才是生产事故来源。
 - 同时更换主模型、裁判模型、Embedding 和检索参数：结果变化将无法归因。
 - 为了得分缩短答案或删除必要事实：可能提高忠实度，却损害正确性和完整性。

@@ -27,6 +27,22 @@ def test_runtime_paths_resolve_under_configured_data_dir(tmp_path):
     assert settings.evaluation_results_path == tmp_path / "evaluations"
 
 
+def test_embedding_config_can_use_separate_openai_compatible_endpoint(tmp_path):
+    settings = build_settings(
+        tmp_path,
+        llm_base_url="https://llm.example.com/v1",
+        embedding_base_url="http://127.0.0.1:11434/v1",
+        embedding_api_key="ollama",
+        embedding_model="qwen3-embedding:8b",
+        embedding_dim=4096,
+    )
+
+    assert settings.resolved_embedding_base_url == "http://127.0.0.1:11434/v1"
+    assert settings.resolved_embedding_api_key == "ollama"
+    assert settings.embedding_model == "qwen3-embedding:8b"
+    assert settings.embedding_dim == 4096
+
+
 def test_production_requires_database_password(tmp_path):
     with pytest.raises(ValidationError, match="pg_password"):
         build_settings(tmp_path, app_env="production", jwt_secret="", pg_password="")

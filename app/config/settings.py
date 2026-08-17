@@ -91,6 +91,9 @@ class Settings(BaseSettings):
     neo4j_password: str = ""
 
     # Embedding configuration
+    # Leave base URL / API key empty to reuse the main OpenAI-compatible LLM config.
+    embedding_base_url: str = ""
+    embedding_api_key: str = ""
     embedding_model: str = "text-embedding-v4"
     embedding_dim: int = 1024
 
@@ -110,8 +113,12 @@ class Settings(BaseSettings):
 
     # External infrastructure reliability
     external_connect_timeout_seconds: float = 5.0
-    external_operation_timeout_seconds: float = 30.0
-    external_retry_attempts: int = 3
+    external_operation_timeout_seconds: float = 60.0
+    external_retry_attempts: int = 2
+    ragas_metric_timeout_seconds: float = 120.0
+    ragas_judge_max_tokens: int = 1024
+    ragas_judge_disable_thinking: bool = False
+    ragas_judge_system_prompt: str = ""
 
     # Deep-research configuration
     deep_research_max_concurrency: int = 3
@@ -170,6 +177,14 @@ class Settings(BaseSettings):
         return self.ragas_judge_model or self.llm_model
 
     @property
+    def resolved_embedding_base_url(self) -> str:
+        return self.embedding_base_url or self.llm_base_url
+
+    @property
+    def resolved_embedding_api_key(self) -> str:
+        return self.embedding_api_key or self.llm_api_key
+
+    @property
     def bundled_skills_path(self) -> Path:
         return Path(__file__).resolve().parents[1] / "skills"
 
@@ -180,6 +195,10 @@ class Settings(BaseSettings):
         parsed = urlparse(self.llm_base_url)
         if not parsed.scheme or not parsed.netloc:
             raise ValueError(f"llm_base_url 格式无效: {self.llm_base_url}")
+        if self.embedding_base_url:
+            parsed_embedding = urlparse(self.embedding_base_url)
+            if not parsed_embedding.scheme or not parsed_embedding.netloc:
+                raise ValueError(f"embedding_base_url 格式无效: {self.embedding_base_url}")
         if self.app_env.lower() == "production":
             missing = [
                 name

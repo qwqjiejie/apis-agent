@@ -35,7 +35,11 @@ def embedding_dim() -> int:
 
 
 def _client() -> OpenAI:
-    return OpenAI(api_key=get_settings().llm_api_key, base_url=get_settings().llm_base_url)
+    settings = get_settings()
+    return OpenAI(
+        api_key=settings.resolved_embedding_api_key,
+        base_url=settings.resolved_embedding_base_url,
+    )
 
 
 def embed_texts(texts: list[str]) -> list[list[float]] | None:

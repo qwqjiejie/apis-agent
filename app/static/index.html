@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>蜂巢智能</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🌱</text></svg>">
+    <title>大黄蜂AI</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22></text></svg>">
     <link rel="stylesheet" href="css/style.css?v=20260815-rag-eval-list-1">
     <!-- Vue 3 CDN -->
     <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
@@ -25,8 +25,7 @@
             <div class="sidebar">
                 <div class="sidebar-header">
                     <div class="app-title">
-                        <span class="logo-icon">🌱</span>
-                        <span class="title-text">蜂巢智能</span>
+                        <span class="title-text">大黄蜂AI</span>
                     </div>
                     <div class="user-panel">
                         <div class="user-avatar">{{ userInitial }}</div>
@@ -94,10 +93,7 @@
                 <!-- 消息列表 -->
                 <div class="messages-container" ref="messagesContainer">
                     <div v-if="currentChat && currentChat.messages.length === 0" class="empty-state">
-                        <div class="empty-icon-wrapper">
-                            <div class="empty-icon"><img src="img/logo.png" alt="蜂巢智能" class="logo-image"></div>
-                        </div>
-                        <h2>你好，我是蜂巢智能</h2>
+                        <h2>你好，我是大黄蜂AI</h2>
                         <p>有什么可以帮助你的吗？</p>
                         <div class="quick-actions">
                             <div class="quick-action" @click="quickPrompt('介绍一下你自己')">
@@ -647,9 +643,9 @@
                                             </td>
                                             <td>
                                                 <div class="rag-eval-progress">
-                                                    <span :style="{ width: Math.max(0, Math.min(100, Number(run.progress || 0))) + '%' }"></span>
+                                                    <span :style="evaluationProgressStyle(run)"></span>
                                                 </div>
-                                                <small>{{ Math.round(Number(run.progress || 0)) }}%</small>
+                                                <small>{{ formatEvaluationProgress(run.progress) }} · {{ evaluationSampleProgressText(run) }}</small>
                                             </td>
                                             <td><strong class="evaluation-score">{{ formatScore(run.overallScore) }}</strong></td>
                                             <td>
@@ -695,10 +691,10 @@
                         <div v-if="selectedEvaluation.status === 'running' || selectedEvaluation.status === 'queued'" class="evaluation-progress-band">
                             <div>
                                 <strong>测评执行中</strong>
-                                <span>{{ selectedEvaluation.progress || 0 }}%</span>
+                                <span>{{ formatEvaluationProgress(selectedEvaluation.progress) }} · {{ evaluationSampleProgressText(selectedEvaluation) }}</span>
                             </div>
                             <div class="evaluation-progress-track">
-                                <span :style="{ width: Math.max(0, Math.min(100, Number(selectedEvaluation.progress || 0))) + '%' }"></span>
+                                <span :style="evaluationProgressStyle(selectedEvaluation)"></span>
                             </div>
                         </div>
                         <div v-if="selectedEvaluation.error" class="evaluation-error-band">
@@ -716,15 +712,16 @@
                                 <small>{{ metric.summary.passed ? '达标' : '需关注' }}</small>
                             </div>
                         </div>
-                        <div v-if="selectedEvaluation.report?.cases?.length" class="rag-case-table-wrap">
+                        <div v-if="evaluationCaseRows.length" class="rag-case-table-wrap">
                             <div class="evaluation-section-heading">
-                                <div><span>DETAIL</span><h2>样本明细</h2></div>
-                                <p>当前展示 {{ selectedEvaluation.report.cases.length }} / {{ selectedEvaluation.report.caseTotal || selectedEvaluation.report.cases.length }} 条</p>
+                                <div><span>DETAIL</span><h2>样本执行明细</h2></div>
+                                <p>当前展示 {{ evaluationCaseRows.length }} / {{ selectedEvaluation.sampleCases?.total || evaluationCaseRows.length }} 条</p>
                             </div>
                             <div class="evaluation-table-wrap">
                                 <table class="dataset-table rag-case-table">
                                     <thead>
                                         <tr>
+                                            <th>状态</th>
                                             <th>问题</th>
                                             <th>参考答案</th>
                                             <th>RAG 答案</th>
@@ -732,7 +729,15 @@
                                         </tr>
                                     </thead>
                                     <tbody>
-                                        <tr v-for="item in selectedEvaluation.report.cases" :key="item.id">
+                                        <tr v-for="item in evaluationCaseRows" :key="item.caseId || item.id">
+                                            <td>
+                                                <span :class="['evaluation-status', item.status]">
+                                                    <i :class="statusIcon(item.status)"></i>
+                                                    {{ statusLabel(item.status) }}
+                                                </span>
+                                                <small>{{ formatEvaluationProgress(item.progress) }}</small>
+                                                <small v-if="item.error">{{ item.error }}</small>
+                                            </td>
                                             <td>{{ item.question || item.user_input }}</td>
                                             <td>{{ item.ground_truth || item.reference || '--' }}</td>
                                             <td>{{ item.rag_answer || item.response || '--' }}</td>
